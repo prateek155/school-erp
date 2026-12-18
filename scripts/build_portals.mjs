@@ -1,0 +1,41 @@
+/**
+ * Builds the 4 separate Flutter Web bundles (one per hosted portal URL) from the single
+ * shared Dart codebase:
+ *   - build/web_platform  (Super Admin / Platform Owner)
+ *   - build/web_admin     (School Admin)
+ *   - build/web_faculty   (Faculty / Teacher)
+ *   - build/web_family    (Student & Parent)
+ *
+ * Usage:
+ *   node scripts/build_portals.mjs [--api=https://api.kaksha.app]
+ */
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, rmSync } from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+const apiArg = args.find((a) => a.startsWith('--api='))?.slice(6) ?? process.env.KAKSHA_API_URL ?? '';
+
+const PORTALS = [
+  { name: 'platform', target: 'lib/main_platform.dart', out: 'build/web_platform' },
+  { name: 'admin', target: 'lib/main_admin.dart', out: 'build/web_admin' },
+  { name: 'faculty', target: 'lib/main_faculty.dart', out: 'build/web_faculty' },
+  { name: 'family', target: 'lib/main_family.dart', out: 'build/web_family' },
+];
+
+for (const p of PORTALS) {
+  console.log(`\n=== Building Flutter Web portal: ${p.name} (${p.target}) ===`);
+  const cmdArgs = ['build', 'web', '-t', p.target, '--release'];
+  if (apiArg) cmdArgs.push(`--dart-define=API_URL=${apiArg}`);
+  if (existsSync('dart_defines.local.json')) cmdArgs.push('--dart-define-from-file=dart_defines.local.json');
+
+  const res = spawnSync('flutter', cmdArgs, { stdio: 'inherit', shell: process.platform === 'win32' });
+  if (res.status !== 0) {
+    console.error(`Failed building ${p.name}`);
+    process.exit(res.status ?? 1);
+  }
+  const dest = path.resolve(p.out);
+  if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
+  cpSync(path.resolve('build/web'), dest, { recursive: true });
+  console.log(`Output ready: ${p.out}`);
+}

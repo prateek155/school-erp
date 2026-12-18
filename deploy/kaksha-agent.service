@@ -1,0 +1,35 @@
+# Optional systemd unit for the school camera agent on a small Ubuntu/Debian mini PC.
+# On Windows use Task Scheduler instead (see deploy/README.md).
+#
+#   sudo useradd --system --home /opt/kaksha-agent --shell /usr/sbin/nologin kaksha-agent
+#   sudo chown -R kaksha-agent:kaksha-agent /opt/kaksha-agent
+#   sudo cp deploy/kaksha-agent.service /etc/systemd/system/kaksha-agent.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now kaksha-agent
+#
+# Assumes the face-service/ folder is installed at /opt/kaksha-agent with its .venv,
+# models/ and .env. The agent only makes outbound HTTPS connections to the cloud ERP.
+
+[Unit]
+Description=Kaksha school attendance camera agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kaksha-agent
+Group=kaksha-agent
+WorkingDirectory=/opt/kaksha-agent
+EnvironmentFile=/opt/kaksha-agent/.env
+ExecStart=/opt/kaksha-agent/.venv/bin/python /opt/kaksha-agent/agent.py
+Restart=always
+RestartSec=10
+KillSignal=SIGINT
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

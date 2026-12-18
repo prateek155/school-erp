@@ -1,0 +1,28 @@
+# Caddy v2 reverse proxy for the Kaksha ERP cloud VPS.
+# Caddy obtains and renews the HTTPS certificate automatically; only ports 80 and 443
+# need to be open on the VPS. Set ERP_DOMAIN in Caddy's environment (for example in
+# /etc/caddy/caddy.env) or replace the placeholder below with your real hostname.
+#
+#   ERP_DOMAIN=erp.yourschool.example
+#
+# Install: copy to /etc/caddy/Caddyfile, then `systemctl reload caddy`.
+
+{$ERP_DOMAIN:erp.example.com} {
+	encode zstd gzip
+
+	# The Node API serves both /api/* and the built web app from 127.0.0.1:8787.
+	# TRUST_PROXY=1 in the ERP .env lets Express read the real client address.
+	reverse_proxy 127.0.0.1:8787
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+
+	log {
+		output file /var/log/caddy/kaksha-erp.log {
+			roll_size 20mb
+			roll_keep 10
+		}
+	}
+}

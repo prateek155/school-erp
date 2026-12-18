@@ -1,0 +1,322 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import 'core/config.dart';
+import 'core/portal_flavor.dart';
+import 'core/theme.dart';
+import 'core/toast.dart';
+import 'data/repositories/session_controller.dart';
+import 'data/services/api_client.dart';
+import 'data/services/auth_service.dart';
+import 'data/services/fcm_service.dart';
+import 'data/services/storage_service.dart';
+import 'ui/admin/admin_academics.dart';
+import 'ui/admin/admin_dashboard.dart';
+import 'ui/admin/admin_office.dart';
+import 'ui/admin/admin_people.dart';
+import 'ui/admin/admin_settings.dart';
+import 'ui/admin/admin_staff_attendance.dart';
+import 'ui/auth/kiosk_screen.dart';
+import 'ui/auth/login_screen.dart';
+import 'ui/core/app_shell.dart';
+import 'ui/faculty/faculty_calendar.dart';
+import 'ui/faculty/faculty_my_attendance.dart';
+import 'ui/faculty/faculty_screens.dart';
+import 'ui/family/family_screens.dart';
+import 'ui/platform/platform_controls.dart';
+import 'ui/platform/platform_screens.dart';
+import 'ui/public/public_pages.dart';
+import 'ui/shared/shared_features.dart';
+
+Future<void> bootKakshaApp({PortalFlavor? forcedFlavor}) async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final opts = AppConfig.firebaseOptions;
+  if (opts != null && Firebase.apps.isEmpty) {
+    try {
+      await Firebase.initializeApp(options: opts);
+      if (!kIsWeb) {
+        FirebaseMessaging.onBackgroundMessage(kakshaFcmBackgroundHandler);
+      }
+    } catch (_) {
+      // Fall back gracefully if native Firebase initialization throws without google-services.json
+    }
+  } else if (!kIsWeb && Firebase.apps.isEmpty && AppConfig.hasFirebaseConfig) {
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(kakshaFcmBackgroundHandler);
+    } catch (_) {}
+  }
+
+  final flavor = forcedFlavor ?? PortalFlavor.detect(AppConfig.portalFlavorArg);
+  final storage = StorageService();
+  final api = ApiClient();
+  final auth = AuthService(api: api);
+  final fcm = FcmService(api: api, storage: storage);
+  final session = SessionController(
+    flavor: flavor,
+    api: api,
+    auth: auth,
+    fcm: fcm,
+    storage: storage,
+  );
+  await session.init();
+
+  runApp(KakshaApp(session: session));
+}
+
+class KakshaApp extends StatefulWidget {
+  const KakshaApp({super.key, required this.session});
+  final SessionController session;
+
+  @override
+  State<KakshaApp> createState() => _KakshaAppState();
+}
+
+class _KakshaAppState extends State<KakshaApp> {
+  late final GoRouter _router = _buildRouter(widget.session);
+
+  @override
+  void dispose() {
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp.router(
+      title: '${AppConfig.productName} · ${widget.session.flavor.shortLabel}',
+      debugShowCheckedModeBanner: false,
+      theme: buildKakshaTheme(),
+      routerConfig: _router,
+      builder: (context, child) => ToastOverlay(child: child ?? const SizedBox.shrink()),
+    );
+  }
+}
+
+GoRouter _buildRouter(SessionController session) {
+  Widget portalShell(String portal, GoRouterState state, Widget child) {
+    return AppShell(
+      session: session,
+      portal: portal,
+      currentPath: state.matchedLocation,
+      child: child,
+    );
+  }
+
+  Widget adminPage(GoRouterState s, Widget child, {String? module}) {
+    final inner = module == null ? child : ModuleGate(session: session, module: module, child: child);
+    return portalShell('admin', s, inner);
+  }
+
+  Widget teacherPage(GoRouterState s, Widget child, {String? module}) {
+    final inner = module == null ? child : ModuleGate(session: session, module: module, child: child);
+    return portalShell('teacher', s, inner);
+  }
+
+  Widget familyPage(GoRouterState s, Widget Function(FamilyChildState cs) body, {String? module}) {
+    return FamilyShell(
+      session: session,
+      currentPath: s.matchedLocation,
+      builder: (context, cs) {
+        final content = body(cs);
+        return module == null ? content : ModuleGate(session: session, module: module, child: content);
+      },
+    );
+  }
+
+  return GoRouter(
+    initialLocation: session.flavor == PortalFlavor.family ? '/' : '/login',
+    refreshListenable: session,
+    redirect: (context, state) {
+      if (!session.ready) return null;
+      final loc = state.matchedLocation;
+
+      if (!session.isSignedIn) {
+        if (loc == '/' && session.flavor != PortalFlavor.family) return '/login';
+        if (loc == '/' ||
+            loc == '/login' ||
+            loc == '/kiosk' ||
+            loc == '/privacy-policy' ||
+            loc == '/terms' ||
+            loc == '/data-deletion') {
+          return null;
+        }
+        return session.flavor == PortalFlavor.family ? '/' : '/login';
+      }
+
+      final role = session.me!.user.role;
+      final home = SessionController.homeRouteForRole(role);
+
+      if (loc == '/' || loc == '/login') return home;
+      if (loc == '/kiosk' || loc == '/privacy-policy' || loc == '/terms' || loc == '/data-deletion') return null;
+
+      if (loc.startsWith('/platform') && role != 'platform') return home;
+      if (loc.startsWith('/admin') && role != 'admin') return home;
+      if (loc.startsWith('/teacher') && role != 'teacher') return home;
+      if (loc.startsWith('/family') && role != 'student' && role != 'parent') return home;
+
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/', builder: (context, state) => FamilyHomeScreen(session: session)),
+      GoRoute(path: '/login', builder: (context, state) => LoginScreen(session: session)),
+      GoRoute(path: '/privacy-policy', builder: (context, state) => LegalPageScreen(session: session, kind: 'privacy')),
+      GoRoute(path: '/terms', builder: (context, state) => LegalPageScreen(session: session, kind: 'terms')),
+      GoRoute(path: '/data-deletion', builder: (context, state) => LegalPageScreen(session: session, kind: 'deletion')),
+      GoRoute(
+        path: '/kiosk',
+        builder: (context, state) => KioskScreen(session: session, keyParam: state.uri.queryParameters['key']),
+      ),
+
+      // ── Platform / Super Admin ──
+      GoRoute(path: '/platform', builder: (c, s) => portalShell('platform', s, PlatformDashboardScreen(session: session))),
+      GoRoute(path: '/platform/schools', builder: (c, s) => portalShell('platform', s, PlatformSchoolsScreen(session: session))),
+      GoRoute(
+        path: '/platform/schools/:id',
+        builder: (c, s) => portalShell('platform', s, PlatformSchoolDetailScreen(session: session, schoolId: s.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/platform/users', builder: (c, s) => portalShell('platform', s, PlatformUsersScreen(session: session))),
+      GoRoute(path: '/platform/modules', builder: (c, s) => portalShell('platform', s, PlatformModulesScreen(session: session))),
+      GoRoute(path: '/platform/billing', builder: (c, s) => portalShell('platform', s, PlatformBillingScreen(session: session))),
+      GoRoute(path: '/platform/support', builder: (c, s) => portalShell('platform', s, PlatformSupportScreen(session: session))),
+      GoRoute(path: '/platform/audit', builder: (c, s) => portalShell('platform', s, PlatformAuditScreen(session: session))),
+
+      // ── School Admin ──
+      GoRoute(path: '/admin', builder: (c, s) => adminPage(s, AdminDashboardScreen(session: session))),
+      GoRoute(path: '/admin/students', builder: (c, s) => adminPage(s, AdminStudentsScreen(session: session))),
+      GoRoute(
+        path: '/admin/students/:id',
+        builder: (c, s) => adminPage(s, AdminStudentDetailScreen(session: session, studentId: s.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/admin/guardians', builder: (c, s) => adminPage(s, AdminGuardiansScreen(session: session))),
+      GoRoute(path: '/admin/teachers', builder: (c, s) => adminPage(s, AdminTeachersScreen(session: session))),
+      GoRoute(path: '/admin/staff-attendance', builder: (c, s) => adminPage(s, AdminStaffAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/admin/admissions', builder: (c, s) => adminPage(s, AdminAdmissionsScreen(session: session))),
+      GoRoute(path: '/admin/classes', builder: (c, s) => adminPage(s, AdminClassesScreen(session: session))),
+      GoRoute(path: '/admin/attendance', builder: (c, s) => adminPage(s, AdminAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/admin/timetable', builder: (c, s) => adminPage(s, AdminTimetableScreen(session: session), module: 'timetable')),
+      GoRoute(path: '/admin/exams', builder: (c, s) => adminPage(s, AdminExamsScreen(session: session), module: 'exams')),
+      GoRoute(
+        path: '/admin/exams/:id',
+        builder: (c, s) => adminPage(s, AdminExamDetailScreen(session: session, examId: s.pathParameters['id']!), module: 'exams'),
+      ),
+      GoRoute(
+        path: '/admin/exams/:id/class/:classId/subject/:subjectId',
+        builder: (c, s) => adminPage(
+          s,
+          MarksSheetScreen(
+            session: session,
+            examId: s.pathParameters['id']!,
+            classId: s.pathParameters['classId']!,
+            subjectId: s.pathParameters['subjectId']!,
+            basePath: '/admin/exams',
+          ),
+          module: 'exams',
+        ),
+      ),
+      GoRoute(
+        path: '/admin/exams/:id/results/:classId',
+        builder: (c, s) => adminPage(
+          s,
+          ClassResultsScreen(
+            session: session,
+            examId: s.pathParameters['id']!,
+            classId: s.pathParameters['classId']!,
+            basePath: '/admin/exams',
+          ),
+          module: 'exams',
+        ),
+      ),
+      GoRoute(path: '/admin/homework', builder: (c, s) => adminPage(s, AdminHomeworkScreen(session: session), module: 'homework')),
+      GoRoute(path: '/admin/fees', builder: (c, s) => adminPage(s, AdminFeesScreen(session: session), module: 'fees')),
+      GoRoute(path: '/admin/notices', builder: (c, s) => adminPage(s, AdminNoticesScreen(session: session), module: 'communication')),
+      GoRoute(path: '/admin/requests', builder: (c, s) => adminPage(s, AdminRequestsScreen(session: session), module: 'communication')),
+      GoRoute(path: '/admin/reports', builder: (c, s) => adminPage(s, AdminReportsScreen(session: session))),
+      GoRoute(path: '/admin/accounts', builder: (c, s) => adminPage(s, AdminAccountsScreen(session: session))),
+      GoRoute(path: '/admin/calendar', builder: (c, s) => adminPage(s, AdminCalendarsScreen(session: session))),
+      GoRoute(path: '/admin/settings', builder: (c, s) => adminPage(s, AdminSettingsScreen(session: session))),
+      GoRoute(path: '/admin/plan', builder: (c, s) => adminPage(s, AdminPlanScreen(session: session))),
+      GoRoute(path: '/admin/audit', builder: (c, s) => adminPage(s, AdminAuditScreen(session: session))),
+
+      // ── Faculty / Teacher ──
+      GoRoute(path: '/teacher', builder: (c, s) => teacherPage(s, FacultyTodayScreen(session: session))),
+      GoRoute(path: '/teacher/my-attendance', builder: (c, s) => teacherPage(s, FacultyMyAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/teacher/classes', builder: (c, s) => teacherPage(s, FacultyClassesScreen(session: session))),
+      GoRoute(
+        path: '/teacher/classes/:id',
+        builder: (c, s) => teacherPage(s, FacultyClassDetailScreen(session: session, classId: s.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/teacher/calendar', builder: (c, s) => teacherPage(s, FacultyCalendarScreen(session: session))),
+      GoRoute(
+        path: '/teacher/attendance',
+        builder: (c, s) => teacherPage(
+          s,
+          FacultyAttendanceScreen(
+            session: session,
+            initialClassId: s.uri.queryParameters['classId'],
+            initialSubjectId: s.uri.queryParameters['subjectId'],
+          ),
+          module: 'attendance',
+        ),
+      ),
+      GoRoute(path: '/teacher/marks', builder: (c, s) => teacherPage(s, FacultyMarksScreen(session: session), module: 'exams')),
+      GoRoute(
+        path: '/teacher/marks/:id',
+        builder: (c, s) => teacherPage(
+          s,
+          ExamDetailScreen(session: session, examId: s.pathParameters['id']!, basePath: '/teacher/marks', backLabel: 'Exams'),
+          module: 'exams',
+        ),
+      ),
+      GoRoute(
+        path: '/teacher/marks/:id/class/:classId/subject/:subjectId',
+        builder: (c, s) => teacherPage(
+          s,
+          MarksSheetScreen(
+            session: session,
+            examId: s.pathParameters['id']!,
+            classId: s.pathParameters['classId']!,
+            subjectId: s.pathParameters['subjectId']!,
+            basePath: '/teacher/marks',
+          ),
+          module: 'exams',
+        ),
+      ),
+      GoRoute(
+        path: '/teacher/marks/:id/results/:classId',
+        builder: (c, s) => teacherPage(
+          s,
+          ClassResultsScreen(
+            session: session,
+            examId: s.pathParameters['id']!,
+            classId: s.pathParameters['classId']!,
+            basePath: '/teacher/marks',
+          ),
+          module: 'exams',
+        ),
+      ),
+      GoRoute(path: '/teacher/homework', builder: (c, s) => teacherPage(s, FacultyHomeworkScreen(session: session), module: 'homework')),
+      GoRoute(path: '/teacher/timetable', builder: (c, s) => teacherPage(s, FacultyTimetableScreen(session: session), module: 'timetable')),
+      GoRoute(path: '/teacher/notices', builder: (c, s) => teacherPage(s, FacultyNoticesScreen(session: session), module: 'communication')),
+      GoRoute(path: '/teacher/messages', builder: (c, s) => teacherPage(s, FacultyMessagesScreen(session: session), module: 'communication')),
+
+      // ── Student & Parent (shared Family portal) ──
+      GoRoute(path: '/family', builder: (c, s) => familyPage(s, (cs) => FamilyOverviewScreen(session: session, child: cs.selectedChild!))),
+      GoRoute(path: '/family/calendar', builder: (c, s) => familyPage(s, (_) => FamilyCalendarScreen(session: session))),
+      GoRoute(path: '/family/timetable', builder: (c, s) => familyPage(s, (cs) => FamilyTimetableScreen(session: session, child: cs.selectedChild!), module: 'timetable')),
+      GoRoute(path: '/family/attendance', builder: (c, s) => familyPage(s, (cs) => FamilyAttendanceScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'attendance')),
+      GoRoute(path: '/family/homework', builder: (c, s) => familyPage(s, (cs) => FamilyHomeworkScreen(session: session, child: cs.selectedChild!), module: 'homework')),
+      GoRoute(path: '/family/results', builder: (c, s) => familyPage(s, (cs) => FamilyResultsScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'exams')),
+      GoRoute(path: '/family/fees', builder: (c, s) => familyPage(s, (cs) => FamilyFeesScreen(session: session, child: cs.selectedChild!), module: 'fees')),
+      GoRoute(path: '/family/notices', builder: (c, s) => familyPage(s, (cs) => FamilyNoticesScreen(session: session, child: cs.selectedChild!), module: 'communication')),
+      GoRoute(path: '/family/requests', builder: (c, s) => familyPage(s, (cs) => FamilyRequestsScreen(session: session, children: cs.children), module: 'communication')),
+    ],
+    errorBuilder: (context, state) => session.isSignedIn
+        ? portalShell(SessionController.portalOfRole(session.me!.user.role), state, NotFoundView(session: session))
+        : LoginScreen(session: session),
+  );
+}

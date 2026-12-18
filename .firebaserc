@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "your-firebase-project-id"
+  },
+  "targets": {
+    "your-firebase-project-id": {
+      "hosting": {
+        "platform": ["kaksha-platform"],
+        "admin": ["kaksha-admin"],
+        "faculty": ["kaksha-faculty"],
+        "family": ["kaksha-family"]
+      }
+    }
+  }
+}

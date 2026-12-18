@@ -1,0 +1,37 @@
+# Node / Backend
+node_modules
+dist
+shots
+.env
+dart_defines.local.json
+.pgdata
+.pgdata.log
+backups
+firebase-service-account.json
+android/app/google-services.json
+
+# Python face-service
+face-service/.env
+face-service/models/
+face-service/.venv/
+face-service/__pycache__/
+face-service/agent-state.json
+face-service/agent-state.json.tmp
+face-service/agent.log
+
+# IDE / Workspace
+.idea/
+.metadata
+
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/.gradle/
+android/local.properties
+android/app/debug/
+android/app/profile/
+android/app/release/
+*.iml

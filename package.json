@@ -1,0 +1,35 @@
+{
+  "name": "kaksha-erp",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "api": "tsx server/index.ts",
+    "api:watch": "tsx watch server/index.ts",
+    "db:clean": "tsx server/cli.ts db-clean",
+    "setup:superadmin": "tsx server/cli.ts create-superadmin",
+    "db:init": "node scripts/pg.mjs init",
+    "db:start": "node scripts/pg.mjs start",
+    "db:stop": "node scripts/pg.mjs stop",
+    "db:status": "node scripts/pg.mjs status",
+    "db:reset": "node scripts/pg.mjs reset",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx server/index.ts",
+    "test": "vitest run",
+    "build:portals": "node scripts/build_portals.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "firebase-admin": "^13.2.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

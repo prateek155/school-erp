@@ -1,0 +1,38 @@
+# systemd unit for the Kaksha ERP cloud API + web app (Ubuntu/Debian VPS).
+#
+#   sudo useradd --system --home /opt/kaksha-erp --shell /usr/sbin/nologin kaksha
+#   sudo chown -R kaksha:kaksha /opt/kaksha-erp
+#   sudo cp deploy/kaksha-erp.service /etc/systemd/system/kaksha-erp.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now kaksha-erp
+#
+# Assumes the app lives in /opt/kaksha-erp, Node is /usr/bin/node (Node 20+), and
+# `npm ci --include=dev` plus `npm run build` have been run there (tsx is a devDependency
+# but is needed at runtime). Adjust paths if yours differ.
+
+[Unit]
+Description=Kaksha ERP API and web app
+Documentation=file:///opt/kaksha-erp/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kaksha
+Group=kaksha
+WorkingDirectory=/opt/kaksha-erp
+EnvironmentFile=/opt/kaksha-erp/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/kaksha-erp/node_modules/tsx/dist/cli.mjs /opt/kaksha-erp/server/index.ts
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGINT
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=-/opt/kaksha-erp/backups
+
+[Install]
+WantedBy=multi-user.target
