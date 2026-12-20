@@ -8,6 +8,7 @@
 import { moduleInfo } from '../domain/modules';
 import type { CalendarKind, Database, ID, ModuleKey, Role, School, Subject, User } from '../domain/types';
 import { getDb } from './db';
+import { getIndex } from './queryIndex';
 import { sessionUserId } from './sessions';
 
 export type ErrorCode = 'unauthenticated' | 'forbidden' | 'module_disabled' | 'suspended' | 'not_found' | 'invalid';
@@ -135,110 +136,84 @@ export function visibleCalendars(user: User, school: School): Set<CalendarKind> 
   return new Set<CalendarKind>(['student']);
 }
 
-export function scopeClassIds({ db, user, school }: Ctx): Set<ID> {
-  const inSchool = db.classes.filter((c) => c.schoolId === school.id);
-  if (user.role === 'admin') return new Set(inSchool.map((c) => c.id));
-  if (user.role === 'teacher') {
-    const ids = new Set<ID>();
-    inSchool.forEach((c) => { if (c.classTeacherId === user.teacherId || user.extraClassIds?.includes(c.id)) ids.add(c.id); });
-    db.teaching.forEach((t) => { if (t.schoolId === school.id && t.teacherId === user.teacherId) ids.add(t.classId); });
-    db.timetable.forEach((t) => { if (t.schoolId === school.id && t.teacherId === user.teacherId) ids.add(t.classId); });
-    return ids;
-  }
-  const students = scopeStudentIds({ db, user, school });
-  return new Set(db.students.filter((s) => students.has(s.id)).map((s) => s.classId));
+export function scopeClassIds(ctx: Ctx): Set<ID> {
+  return getIndex(ctx).scopeClassIds(ctx.user);
 }
 
 export function scopeStudentIds(ctx: Ctx): Set<ID> {
-  const { db, user, school } = ctx;
-  const inSchool = db.students.filter((s) => s.schoolId === school.id);
-  if (user.role === 'admin') return new Set(inSchool.map((s) => s.id));
-  if (user.role === 'teacher') { const cls = scopeClassIds(ctx); return new Set(inSchool.filter((s) => cls.has(s.classId)).map((s) => s.id)); }
-  if (user.role === 'student') return new Set(inSchool.filter((s) => s.id === user.studentId).map((s) => s.id));
-  const g = db.guardians.find((x) => x.id === user.guardianId && x.schoolId === school.id);
-  return new Set(inSchool.filter((s) => g?.studentIds.includes(s.id)).map((s) => s.id));
+  return getIndex(ctx).scopeStudentIds(ctx.user);
 }
 
 export function assertClass(ctx: Ctx, classId: ID) {
-  const cls = ctx.db.classes.find((c) => c.id === classId && c.schoolId === ctx.school.id);
+  const idx = getIndex(ctx);
+  const cls = idx.classById(classId);
   if (!cls) throw notFound('Class');
-  if (!scopeClassIds(ctx).has(classId)) throw forbidden('This class is not assigned to you.');
+  if (!idx.scopeClassIds(ctx.user).has(classId)) throw forbidden('This class is not assigned to you.');
   return cls;
 }
 
 export function assertStudent(ctx: Ctx, studentId: ID) {
-  const st = ctx.db.students.find((s) => s.id === studentId && s.schoolId === ctx.school.id);
+  const idx = getIndex(ctx);
+  const st = idx.studentById(studentId);
   if (!st) throw notFound('Student');
-  if (!scopeStudentIds(ctx).has(studentId)) throw forbidden(ctx.user.role === 'parent' ? 'This student is not linked to your account.' : 'You do not have access to this student.');
+  if (!idx.scopeStudentIds(ctx.user).has(studentId)) throw forbidden(ctx.user.role === 'parent' ? 'This student is not linked to your account.' : 'You do not have access to this student.');
   return st;
 }
 
 export function classSubjectTeacherIds(ctx: Ctx, classId: ID, subjectId: ID): Set<ID> {
-  const { db, school } = ctx;
-  const ids = new Set<ID>();
-  for (const t of db.timetable) {
-    if (t.schoolId === school.id && t.classId === classId && t.subjectId === subjectId && t.teacherId) ids.add(t.teacherId);
-  }
-  for (const t of db.teaching) {
-    if (t.schoolId === school.id && t.classId === classId && t.subjectId === subjectId && t.teacherId) ids.add(t.teacherId);
-  }
-  return ids;
+  return new Set(getIndex(ctx).classSubjectTeacherIds(classId, subjectId));
 }
 
 export function classActiveSubjects(ctx: Ctx, classId: ID): Subject[] {
-  const { db, school } = ctx;
-  const ids = new Set<ID>();
-  for (const t of db.timetable) {
-    if (t.schoolId === school.id && t.classId === classId && t.subjectId) ids.add(t.subjectId);
-  }
-  for (const t of db.teaching) {
-    if (t.schoolId === school.id && t.classId === classId && t.subjectId) ids.add(t.subjectId);
-  }
-  return db.subjects.filter((s) => s.schoolId === school.id && ids.has(s.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return getIndex(ctx).classActiveSubjects(classId);
 }
 
 export function hasClassTeacherAccess(ctx: Ctx, classId: ID): boolean {
-  const { db, user, school } = ctx;
-  if (user.role === 'admin') return db.classes.some((c) => c.id === classId && c.schoolId === school.id);
+  const { user } = ctx;
+  const idx = getIndex(ctx);
+  if (user.role === 'admin') return !!idx.classById(classId);
   if (user.role !== 'teacher') return false;
-  const cls = db.classes.find((c) => c.id === classId && c.schoolId === school.id);
+  const cls = idx.classById(classId);
   return !!cls && ((!!user.teacherId && cls.classTeacherId === user.teacherId) || !!user.extraClassIds?.includes(classId));
 }
 
 export function teacherAllowedSubjectsInClass(ctx: Ctx, classId: ID): Subject[] {
-  const { db, user, school } = ctx;
-  const schoolSubs = db.subjects.filter((s) => s.schoolId === school.id).sort((a, b) => a.name.localeCompare(b.name));
-  const activeInClass = classActiveSubjects(ctx, classId);
+  const { user } = ctx;
+  const idx = getIndex(ctx);
+  const schoolSubs = idx.subjectsSorted();
+  const activeInClass = idx.classActiveSubjects(classId);
   if (user.role === 'admin') return activeInClass.length ? activeInClass : schoolSubs;
   if (hasClassTeacherAccess(ctx, classId)) {
-    const attSubIds = new Set(db.attendance.filter((a) => a.schoolId === school.id && a.classId === classId && a.subjectId).map((a) => a.subjectId));
+    const attSubIds = idx.attendanceSubjectIdsForClass(classId);
     const combined = schoolSubs.filter((s) => activeInClass.some((a) => a.id === s.id) || attSubIds.has(s.id));
     return combined.length ? combined : schoolSubs;
   }
   if (user.role !== 'teacher' || !user.teacherId) return [];
-  return activeInClass.filter((s) => classSubjectTeacherIds(ctx, classId, s.id).has(user.teacherId!));
+  return activeInClass.filter((s) => idx.classSubjectTeacherIds(classId, s.id).has(user.teacherId!));
 }
 
 export function canTeach(ctx: Ctx, classId: ID, subjectId: ID) {
-  const { db, user, school } = ctx;
-  if (user.role === 'admin') return db.classes.some((c) => c.id === classId && c.schoolId === school.id);
+  const { user } = ctx;
+  const idx = getIndex(ctx);
+  if (user.role === 'admin') return !!idx.classById(classId);
   if (user.role !== 'teacher') return false;
-  if (user.extraClassIds?.includes(classId) && db.classes.some((c) => c.id === classId && c.schoolId === school.id)) return true;
-  return classSubjectTeacherIds(ctx, classId, subjectId).has(user.teacherId ?? '');
+  if (user.extraClassIds?.includes(classId) && idx.classById(classId)) return true;
+  return idx.classSubjectTeacherIds(classId, subjectId).has(user.teacherId ?? '');
 }
 
 export function canMarkSubjectAttendance(ctx: Ctx, classId: ID, subjectId: ID): boolean {
-  const { db, user, school } = ctx;
-  if (!db.classes.some((c) => c.id === classId && c.schoolId === school.id)) return false;
-  if (!db.subjects.some((s) => s.id === subjectId && s.schoolId === school.id)) return false;
+  const { user } = ctx;
+  const idx = getIndex(ctx);
+  if (!idx.classById(classId)) return false;
+  if (!idx.subjectById(subjectId)) return false;
   if (hasClassTeacherAccess(ctx, classId)) return true;
   if (user.role !== 'teacher' || !user.teacherId) return false;
-  return classSubjectTeacherIds(ctx, classId, subjectId).has(user.teacherId);
+  return idx.classSubjectTeacherIds(classId, subjectId).has(user.teacherId);
 }
 
 export function assertCanMarkAttendance(ctx: Ctx, classId: ID, subjectId: ID) {
   const cls = assertClass(ctx, classId);
-  const sub = ctx.db.subjects.find((s) => s.id === subjectId && s.schoolId === ctx.school.id);
+  const sub = getIndex(ctx).subjectById(subjectId);
   if (!sub) throw notFound('Subject');
   if (!canMarkSubjectAttendance(ctx, classId, subjectId)) {
     throw forbidden('You are not assigned to take attendance for this subject in this class.');

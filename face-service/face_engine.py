@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import math
 import os
+import shutil
 import threading
 import urllib.request
 from typing import Any
@@ -45,6 +47,12 @@ else:
 
 YUNET_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 SFACE_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
+
+# Pinned SHA-256 digests of the exact OpenCV Zoo model files above. Both downloads and
+# existing files on disk are verified before the models are loaded.
+YUNET_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+SFACE_SHA256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
+MODEL_DOWNLOAD_TIMEOUT_SECONDS = 120
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODELS = os.path.join(HERE, "models")
@@ -124,6 +132,7 @@ class FaceEngine:
         self._lock = threading.Lock()
         self._detector = None
         self._recognizer = None
+        self._verified_models: set[str] = set()
 
     # ── readiness ──────────────────────────────────────────────────────────
     @property
@@ -166,13 +175,43 @@ class FaceEngine:
         if self._recognizer is None:
             self._recognizer = cv2.FaceRecognizerSF.create(self.sface_path, "")
 
+    @staticmethod
+    def _sha256(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _download_verified(self, url: str, path: str, expected_sha256: str) -> None:
+        tmp = f"{path}.part"
+        try:
+            with urllib.request.urlopen(url, timeout=MODEL_DOWNLOAD_TIMEOUT_SECONDS) as response, open(tmp, "wb") as out:
+                shutil.copyfileobj(response, out, length=1024 * 1024)
+            actual = self._sha256(tmp)
+            if actual != expected_sha256:
+                raise RuntimeError(
+                    f"Refusing to use {os.path.basename(path)}: SHA-256 mismatch "
+                    f"(expected {expected_sha256}, got {actual})."
+                )
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
     def _ensure_models(self) -> None:
         os.makedirs(self.models_dir, exist_ok=True)
-        for url, path in ((YUNET_URL, self.yunet_path), (SFACE_URL, self.sface_path)):
-            if not os.path.isfile(path):
-                tmp = f"{path}.part"
-                urllib.request.urlretrieve(url, tmp)
-                os.replace(tmp, path)
+        for url, path, expected in (
+            (YUNET_URL, self.yunet_path, YUNET_SHA256),
+            (SFACE_URL, self.sface_path, SFACE_SHA256),
+        ):
+            if path in self._verified_models and os.path.isfile(path):
+                continue
+            if os.path.isfile(path) and self._sha256(path) == expected:
+                self._verified_models.add(path)
+                continue
+            self._download_verified(url, path, expected)
+            self._verified_models.add(path)
 
     def download_models(self) -> list[str]:
         """Downloads the two OpenCV Zoo models. Safe to call repeatedly."""

@@ -17,6 +17,14 @@ const positive = (value: string | undefined, fallback: number) => {
 export const SESSION_TTL_MS = positive(process.env.SESSION_TTL_HOURS, 12) * 60 * 60 * 1000;
 /** A session that has not been used for this long ends. */
 export const SESSION_IDLE_MS = positive(process.env.SESSION_IDLE_MINUTES, 120) * 60 * 1000;
+/**
+ * Heartbeats do not need to hit PostgreSQL on every request. The in-memory timestamp is
+ * refreshed at most once per interval (and never less often than half the idle timeout).
+ */
+export const SESSION_TOUCH_INTERVAL_MS = Math.min(
+  positive(process.env.SESSION_TOUCH_SECONDS, 60) * 1000,
+  Math.max(1000, SESSION_IDLE_MS / 2),
+);
 
 /** The value stored in the database for a token: a one-way hash, not the token. */
 export const sessionKey = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -49,7 +57,7 @@ export function sessionUserId(db: Database, token: string | null | undefined): I
     delete db.sessions[key];
     return undefined;
   }
-  session.lastSeenAt = new Date(now).toISOString();
+  if (now - seen >= SESSION_TOUCH_INTERVAL_MS) session.lastSeenAt = new Date(now).toISOString();
   return session.userId;
 }
 

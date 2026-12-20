@@ -3,12 +3,14 @@ import { MODULES } from '../domain/modules';
 import { INITIAL_PASSWORD, loginIdFor, loginIdForNumber, PASSWORD_CHANGE_COOLDOWN_HOURS, passwordProblem, portalInfo, portalOfRole, schoolDomain } from '../domain/accounts';
 import type { Admission, CalendarEvent, CalendarKind, Database, FcmTokenRecord, ID, ModuleKey, PlatformBroadcast, Portal, Role, School, SchoolSettings, Student, Subscription, Support, Teacher, User } from '../domain/types';
 import { addDays, isValidDate, nowISO, todayISO, weekday } from '../lib/dates';
-import { ANY, ApiError, assertStudent, authenticate, authorize, authorizePlatform, canResetPasswords, classActiveSubjects, type Ctx, editsCalendar, editsTimetable, hasClassTeacherAccess, hasModule, notFound, scopeClassIds, scopeStudentIds, STAFF, teacherAllowedSubjectsInClass, visibleCalendars } from './authz';
+import { ANY, ApiError, assertStudent, authenticate, authorize, authorizePlatform, canResetPasswords, type Ctx, editsCalendar, editsTimetable, hasClassTeacherAccess, hasModule, notFound, STAFF, teacherAllowedSubjectsInClass, visibleCalendars } from './authz';
 import { getDb } from './db';
 import { firebaseHooks } from './hooks';
 import { hashPassword, verifyPassword } from './passwords';
+import { getGlobalIndex, getIndex } from './queryIndex';
 import { cancelActiveSchoolFaceJobs } from './api.staff';
 import { closeSession, closeUserSessions, openSession } from './sessions';
+import { applySchoolLogo, cleanSchoolLogo, schoolLogoProblem } from './schoolLogo';
 import { defaultSettings } from './seed';
 import { check, countMarks, emailRule, inSchool, invoiceView, label, log, need, nid, read, run, str } from './util';
 
@@ -27,9 +29,7 @@ function throwIfSuspended(user: User) {
 }
 
 function emailTakenGlobally(db: Database, email: string, excludeUserId?: ID): boolean {
-  const target = str(email).toLowerCase();
-  if (!target) return false;
-  return db.users.some((u) => u.id !== excludeUserId && u.email.trim().toLowerCase() === target);
+  return getGlobalIndex(db).emailTaken(email, excludeUserId);
 }
 
 function broadcastVisibleTo(b: PlatformBroadcast, user: User): boolean {
@@ -45,12 +45,12 @@ type AccountFields = Pick<User, 'name' | 'email'>
   & Partial<Pick<User, 'active'>>
   & Partial<Omit<User, 'id' | 'schoolId' | 'role' | 'name' | 'email' | 'active' | 'loginId' | 'passwordHash' | 'mustChangePassword'>>;
 
-function createAccount(db: Database, schoolId: ID | null, role: Role, fields: AccountFields, loginId?: string): User {
+async function createAccount(db: Database, schoolId: ID | null, role: Role, fields: AccountFields, loginId?: string): Promise<User> {
   const id = nid(db, 'usr');
   const user: User = {
     ...fields, id, schoolId, role, active: fields.active ?? true,
     loginId: loginId ?? loginIdFor(id, role),
-    passwordHash: hashPassword(INITIAL_PASSWORD),
+    passwordHash: await hashPassword(INITIAL_PASSWORD),
     mustChangePassword: true,
   };
   db.users.push(user);
@@ -61,15 +61,15 @@ function signOutUser(db: Database, userId: ID, keep?: string | null) {
   closeUserSessions(db, userId, keep);
 }
 
-function applyPassword(db: Database, user: User, next: string, keepToken?: string | null) {
-  user.passwordHash = hashPassword(next);
+async function applyPassword(db: Database, user: User, next: string, keepToken?: string | null) {
+  user.passwordHash = await hashPassword(next);
   user.passwordChangedAt = nowISO();
   user.mustChangePassword = false;
   signOutUser(db, user.id, keepToken);
 }
 
-function issueInitialPassword(db: Database, user: User) {
-  user.passwordHash = hashPassword(INITIAL_PASSWORD);
+async function issueInitialPassword(db: Database, user: User) {
+  user.passwordHash = await hashPassword(INITIAL_PASSWORD);
   delete user.passwordChangedAt;
   user.mustChangePassword = true;
   signOutUser(db, user.id);
@@ -83,7 +83,8 @@ function syncLoginId(db: Database, user: User, number: string, school: School) {
 }
 
 function passwordContact(db: Database, user: User) {
-  const school = user.schoolId ? db.schools.find((s) => s.id === user.schoolId) : undefined;
+  const g = getGlobalIndex(db);
+  const school = g.schoolById(user.schoolId);
   if (!school) {
     return { where: 'the platform owner workspace', contactName: 'the platform owner team', contactRole: 'platform support', contactEmail: db.support.email };
   }
@@ -91,8 +92,8 @@ function passwordContact(db: Database, user: User) {
     return { where: 'the platform owner workspace', contactName: 'the platform owner team', contactRole: 'platform support', contactEmail: db.support.email };
   }
   if (user.role === 'teacher' || user.role === 'student') {
-    const editor = db.teachers.find((t) => t.id === school.calendarEditors?.teacher);
-    const editorUser = editor && db.users.find((u) => u.teacherId === editor.id && u.active);
+    const editor = g.teacherById(school.calendarEditors?.teacher ?? null);
+    const editorUser = editor ? g.usersForTeacher(editor.id).find((u) => u.active) : undefined;
     if (editor && editorUser && editorUser.id !== user.id) {
       return { where: school.name, contactName: editor.name, contactRole: 'calendar and timetable faculty', contactEmail: editorUser.email };
     }
@@ -109,30 +110,31 @@ function loginIdTaken(ctx: Ctx, number: string, excludeUserId?: ID): boolean {
   const { db, school } = ctx;
   if (!number) return false;
   const next = loginIdForNumber(number, schoolDomain(school)).toLowerCase();
-  return db.users.some((u) => u.id !== excludeUserId && u.loginId.toLowerCase() === next);
+  return getGlobalIndex(db).loginIdTaken(next, excludeUserId);
 }
 
 function studentRules(ctx: Ctx, d: StudentInput, id?: ID) {
-  const { db, school } = ctx;
+  const idx = getIndex(ctx);
   const admissionNo = str(d.admissionNo);
-  const accountId = id ? db.users.find((u) => u.studentId === id)?.id : undefined;
+  const accountId = id ? idx.userForStudent(id)?.id : undefined;
   return {
     name: need(d.name, 'the student’s full name'),
     dob: !isValidDate(d.dob) ? 'Enter the date of birth.' : d.dob >= todayISO() ? 'Date of birth must be in the past.' : false,
-    classId: db.classes.some((c) => c.id === d.classId && c.schoolId === school.id) ? false : 'Choose a class.',
-    email: emailRule(d.email) || (str(d.email) && emailTakenGlobally(db, str(d.email), accountId) ? 'Another account already uses this email address.' : false),
+    classId: idx.classById(d.classId) ? false : 'Choose a class.',
+    email: emailRule(d.email) || (str(d.email) && emailTakenGlobally(ctx.db, str(d.email), accountId) ? 'Another account already uses this email address.' : false),
     admissionNo: admissionNo && /[@\s]/.test(admissionNo)
       ? 'The admission number cannot contain spaces or @.'
-      : admissionNo && inSchool(db.students, school).some((s) => s.admissionNo === admissionNo && s.id !== id) ? 'Another student already has this admission number.'
+      : admissionNo && idx.admissionNoTaken(admissionNo, id) ? 'Another student already has this admission number.'
         : loginIdTaken(ctx, admissionNo, accountId) ? 'Another account already uses this admission number as its sign-in ID.' : false,
   };
 }
 
 function nextAdmissionNo(ctx: Ctx): string {
-  const { db, school } = ctx;
+  const { school } = ctx;
+  const idx = getIndex(ctx);
   const year = todayISO().slice(0, 4);
-  const used = new Set(inSchool(db.students, school).map((s) => s.admissionNo));
-  let n = inSchool(db.students, school).length + 1;
+  const used = new Set(idx.students.map((s) => s.admissionNo));
+  let n = idx.students.length + 1;
   let candidate = '';
   do {
     candidate = `${school.code}/${year}/${String(n).padStart(3, '0')}`;
@@ -143,7 +145,8 @@ function nextAdmissionNo(ctx: Ctx): string {
 
 async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
   const { db, school, user } = ctx;
-  const inClass = db.students.filter((s) => s.classId === d.classId);
+  const idx = getIndex(ctx);
+  const inClass = idx.studentsByClassId(d.classId);
   const studentEmail = str(d.email).toLowerCase();
   const st: Student = {
     id: nid(db, 'stu'), schoolId: school.id, name: str(d.name), dob: d.dob, gender: d.gender || 'X', classId: d.classId,
@@ -152,7 +155,7 @@ async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
     email: studentEmail,
   };
   db.students.push(st);
-  const studentUser = createAccount(db, school.id, 'student', {
+  const studentUser = await createAccount(db, school.id, 'student', {
     name: st.name,
     email: studentEmail,
     studentId: st.id,
@@ -163,9 +166,7 @@ async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
     const gPhone = str(d.guardianPhone);
     const gEmail = str(d.guardianEmail).toLowerCase();
     // Reuse an existing guardian in the same school if email or phone matches (siblings share a parent account).
-    const existingGuardian = inSchool(db.guardians, school).find((g) =>
-      (gEmail && g.email.toLowerCase() === gEmail) || (gPhone && g.phone === gPhone),
-    );
+    const existingGuardian = getIndex(ctx).guardianByContact(gEmail, gPhone);
     if (existingGuardian) {
       if (!existingGuardian.studentIds.includes(st.id)) existingGuardian.studentIds.push(st.id);
     } else {
@@ -179,7 +180,7 @@ async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
         studentIds: [st.id],
       };
       db.guardians.push(g);
-      const parentUser = createAccount(db, school.id, 'parent', { name: g.name, email: g.email, guardianId: g.id });
+      const parentUser = await createAccount(db, school.id, 'parent', { name: g.name, email: g.email, guardianId: g.id });
       await firebaseHooks.syncUser(parentUser, INITIAL_PASSWORD);
     }
   }
@@ -193,7 +194,7 @@ async function addTeacher(ctx: Ctx, vals: TeacherValues): Promise<Teacher> {
   const { db, school } = ctx;
   const t: Teacher = { id: nid(db, 'tch'), schoolId: school.id, ...vals };
   db.teachers.push(t);
-  const teacherUser = createAccount(db, school.id, 'teacher', {
+  const teacherUser = await createAccount(db, school.id, 'teacher', {
     name: t.name, email: t.email, teacherId: t.id, active: t.status !== 'left',
   }, loginIdForNumber(t.employeeNo, schoolDomain(school)));
   await firebaseHooks.syncUser(teacherUser, INITIAL_PASSWORD);
@@ -228,7 +229,7 @@ function matchClass(ctx: Ctx, value: string) {
   const norm = (s: string) => s.toLowerCase().replace(/grade/g, '').replace(/[^a-z0-9]/g, '');
   const want = norm(str(value));
   if (!want) return null;
-  return inSchool(ctx.db.classes, ctx.school).find((c) => norm(label(c)) === want || norm(`${c.grade}${c.section}`) === want) ?? null;
+  return getIndex(ctx).classes.find((c) => norm(label(c)) === want || norm(`${c.grade}${c.section}`) === want) ?? null;
 }
 
 function normalGender(value: string | undefined): 'F' | 'M' | 'X' {
@@ -253,9 +254,10 @@ export const core = {
    */
   resolveSignInEmail: (identifier: string, portal: Portal) => read(() => {
     const db = getDb();
+    const g = getGlobalIndex(db);
     const q = str(identifier).trim().toLowerCase();
     if (!q) throw new ApiError('invalid', 'Enter your User ID or email address.');
-    const user = db.users.find((u) => u.loginId.trim().toLowerCase() === q || (u.email.trim() !== '' && u.email.trim().toLowerCase() === q));
+    const user = g.userByIdentifier(q);
     if (!user) {
       throw new ApiError('unauthenticated', 'No active account matches that User ID or email.');
     }
@@ -267,7 +269,7 @@ export const core = {
       const info = portalInfo(portalOfRole(user.role));
       throw new ApiError('forbidden', `That account opens the ${info.label.toLowerCase()}. Use the dedicated ${info.short} portal URL.`);
     }
-    const school = db.schools.find((s) => s.id === user.schoolId);
+    const school = g.schoolById(user.schoolId);
     if (school?.status === 'suspended') {
       throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
     }
@@ -283,26 +285,27 @@ export const core = {
       const info = portalInfo(portalOfRole(user.role));
       throw new ApiError('forbidden', `That account belongs to the ${info.label.toLowerCase()}. Open its dedicated URL to sign in.`);
     }
-    const school = db.schools.find((s) => s.id === user.schoolId) ?? null;
+    const school = getGlobalIndex(db).schoolById(user.schoolId) ?? null;
     if (school?.status === 'suspended') {
       throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
     }
     return { user: publicUser(user), school, support: db.support };
   }),
 
-  signIn: (loginId: string, password: string, portal: Portal) => run(() => {
+  signIn: (loginId: string, password: string, portal: Portal) => run(async () => {
     const db = getDb();
+    const g = getGlobalIndex(db);
     const id = str(loginId).trim().toLowerCase();
     const mismatch = () => new ApiError('unauthenticated', 'That ID and password do not match an account.');
-    const user = db.users.find((u) => u.loginId.trim().toLowerCase() === id || u.email.trim().toLowerCase() === id);
+    const user = g.userByIdentifier(id);
     if (!user) throw mismatch();
     throwIfSuspended(user);
-    if (!user.active || !verifyPassword(password, user.passwordHash)) throw mismatch();
+    if (!user.active || !(await verifyPassword(password, user.passwordHash))) throw mismatch();
     if (portalOfRole(user.role) !== portal) {
       const info = portalInfo(portalOfRole(user.role));
       throw new ApiError('forbidden', `That ID opens the ${info.label.toLowerCase()}. Choose it on the sign-in page.`);
     }
-    const school = db.schools.find((s) => s.id === user.schoolId);
+    const school = g.schoolById(user.schoolId);
     if (school?.status === 'suspended') throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
     const token = openSession(db, user.id);
     return { token };
@@ -311,7 +314,7 @@ export const core = {
   passwordHelp: (loginId: string) => read(() => {
     const db = getDb();
     const q = str(loginId).trim().toLowerCase();
-    const user = db.users.find((u) => u.loginId.trim().toLowerCase() === q || u.email.trim().toLowerCase() === q);
+    const user = getGlobalIndex(db).userByIdentifier(q);
     if (!user) throw new ApiError('not_found', 'No account uses that ID. User IDs are not recovered here — ask your school office.');
     throwIfSuspended(user);
     if (!user.active) throw new ApiError('invalid', 'This account is deactivated. Contact your school office.');
@@ -323,17 +326,19 @@ export const core = {
 
   /** Lets a student add or update their own recovery/sign-in email from their portal. */
   updateMyEmail: (token: string | null, email: string, currentPassword?: string) => run(async () => {
-    const { db, user, school } = await authorize(token, ['student']);
+    const ctx = await authorize(token, ['student']);
+    const { db, user, school } = ctx;
     const nextEmail = str(email).toLowerCase();
     const prevEmail = str(user.email);
     const pw = str(currentPassword);
+    const currentMismatch = !!pw && !(await verifyPassword(pw, user.passwordHash));
     check({
       email: emailRule(nextEmail, true)
         || (emailTakenGlobally(db, nextEmail, user.id) ? 'Another account already uses this email address.' : false),
-      ...(pw && !verifyPassword(pw, user.passwordHash) ? { currentPassword: 'That is not your current password.' } : {}),
+      ...(currentMismatch ? { currentPassword: 'That is not your current password.' } : {}),
     });
+    const st = getIndex(ctx).studentById(user.studentId);
     user.email = nextEmail;
-    const st = db.students.find((s) => s.id === user.studentId && s.schoolId === school.id);
     if (st) st.email = nextEmail;
     await firebaseHooks.syncUser(user, pw || (!prevEmail ? INITIAL_PASSWORD : undefined));
     log(db, user, 'school', school.id, 'Updated student email', `${user.name} (${user.loginId}): ${prevEmail || '(blank)'} → ${nextEmail}`);
@@ -353,7 +358,7 @@ export const core = {
   changePassword: (token: string | null, current: string, next: string) => run(async () => {
     const db = getDb();
     const user = await authenticate(token);
-    if (!verifyPassword(current, user.passwordHash)) {
+    if (!(await verifyPassword(current, user.passwordHash))) {
       throw new ApiError('invalid', 'That is not your current password.', { current: 'This is not your current password.' });
     }
     const staffManaged = user.role === 'teacher' || user.role === 'student';
@@ -372,10 +377,10 @@ export const core = {
     }
     const problem = passwordProblem(next);
     if (problem) throw new ApiError('invalid', problem, { next: problem });
-    if (verifyPassword(next, user.passwordHash)) {
+    if (await verifyPassword(next, user.passwordHash)) {
       throw new ApiError('invalid', 'Choose a password you have not used here.', { next: 'This is your current password. Choose a different one.' });
     }
-    applyPassword(db, user, next, token);
+    await applyPassword(db, user, next, token);
     await firebaseHooks.resetPassword(user, next);
     log(db, user, user.schoolId ? 'school' : 'platform', user.schoolId, 'Changed password', `${user.name} (${user.loginId})`);
     return { ok: true };
@@ -386,7 +391,7 @@ export const core = {
   me: (token: string | null) => read(async () => {
     const db = getDb();
     const user = await authenticate(token);
-    const s = db.schools.find((x) => x.id === user.schoolId) ?? null;
+    const s = getGlobalIndex(db).schoolById(user.schoolId) ?? null;
     const school = s && { ...s, subscription: user.role === 'admin' ? s.subscription : null };
     return { user: publicUser(user), school, support: db.support };
   }),
@@ -427,38 +432,47 @@ export const core = {
   // ── Platform-owner controls ──
   platformSchools: (token: string | null) => read(async () => {
     const { db } = await authorizePlatform(token);
-    return db.schools.map((s) => ({
-      ...s,
-      students: db.students.filter((x) => x.schoolId === s.id && x.status === 'enrolled').length,
-      staff: db.users.filter((x) => x.schoolId === s.id && (x.role === 'admin' || x.role === 'teacher') && x.active).length,
-    }));
+    const g = getGlobalIndex(db);
+    return db.schools.map((s) => {
+      const stats = g.schoolStats(s.id);
+      // The directory powers pickers and tables; omit the full logo payload to keep it small.
+      // The per-school detail endpoint returns the complete school including its logo.
+      const { logo: _logo, ...summary } = s;
+      return {
+        ...summary,
+        students: stats.enrolledStudents,
+        staff: stats.activeStaff,
+      };
+    });
   }),
 
   platformSchool: (token: string | null, id: ID) => read(async () => {
     const { db } = await authorizePlatform(token);
-    const s = db.schools.find((x) => x.id === id);
+    const g = getGlobalIndex(db);
+    const s = g.schoolById(id);
     if (!s) throw notFound('School');
+    const stats = g.schoolStats(id);
     return {
       school: s,
       counts: {
-        students: db.students.filter((x) => x.schoolId === id && x.status === 'enrolled').length,
-        teachers: db.teachers.filter((x) => x.schoolId === id && x.status === 'active').length,
-        accounts: db.users.filter((x) => x.schoolId === id && x.active).length,
+        students: stats.enrolledStudents,
+        teachers: stats.activeTeachers,
+        accounts: stats.activeAccounts,
       },
-      admins: db.users.filter((x) => x.schoolId === id && x.role === 'admin').map((u) => ({ id: u.id, name: u.name, email: u.email, loginId: u.loginId, active: u.active })),
+      admins: stats.admins.map((u) => ({ id: u.id, name: u.name, email: u.email, loginId: u.loginId, active: u.active })),
       audit: db.audit.filter((a) => a.scope === 'platform' && a.schoolId === id).sort((a, b) => b.at.localeCompare(a.at)),
     };
   }),
 
   platformCreateAdmin: (token: string | null, schoolId: ID, d: { name: string; email: string }) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const school = db.schools.find((s) => s.id === schoolId);
+    const school = getGlobalIndex(db).schoolById(schoolId);
     if (!school) throw notFound('School');
     check({
       name: need(d.name, 'the administrator’s name'),
       email: emailRule(d.email, true) || (emailTakenGlobally(db, d.email) ? 'Another account already uses this email address.' : false),
     });
-    const u = createAccount(db, school.id, 'admin', { name: str(d.name), email: str(d.email) });
+    const u = await createAccount(db, school.id, 'admin', { name: str(d.name), email: str(d.email) });
     await firebaseHooks.syncUser(u, INITIAL_PASSWORD);
     log(db, user, 'platform', school.id, 'Imported an administrator', `${u.name} (${u.loginId})`);
     log(db, user, 'school', school.id, 'Administrator added by platform owner', `${u.name} (${u.loginId})`);
@@ -467,22 +481,23 @@ export const core = {
 
   platformResetAdminPassword: (token: string | null, userId: ID) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const target = db.users.find((u) => u.id === userId && u.role === 'admin' && !!u.schoolId);
-    if (!target || !target.schoolId) throw notFound('Administrator account');
+    const target = getGlobalIndex(db).userById(userId);
+    if (!target || target.role !== 'admin' || !target.schoolId) throw notFound('Administrator account');
     if (!target.active) throw new ApiError('invalid', 'This account is deactivated. Reactivate it before resetting the password.');
-    issueInitialPassword(db, target);
+    await issueInitialPassword(db, target);
     await firebaseHooks.resetPassword(target, INITIAL_PASSWORD);
     log(db, user, 'platform', target.schoolId, 'Reset an administrator password', `${target.name} (${target.loginId})`);
     log(db, user, 'school', target.schoolId, 'Administrator password reset by platform owner', `${target.name} (${target.loginId})`);
     return { id: target.id, name: target.name, loginId: target.loginId, temporaryPassword: INITIAL_PASSWORD };
   }),
 
-  createSchool: (token: string | null, d: { name: string; code: string; city: string; email: string; adminName: string; adminEmail: string; plan: string; status: Subscription['status']; renewsOn: string }) => run(async () => {
+  createSchool: (token: string | null, d: { name: string; code: string; city: string; email: string; adminName: string; adminEmail: string; plan: string; status: Subscription['status']; renewsOn: string; logo?: string }) => run(async () => {
     const { db, user } = await authorizePlatform(token);
     const code = str(d.code).toUpperCase();
     const domain = (str(d.email).split('@')[1] ?? '').trim().toLowerCase();
     check({
       name: need(d.name, 'the school name'),
+      logo: schoolLogoProblem(d.logo),
       code: !/^[A-Z0-9]{2,6}$/.test(code) ? 'Use 2 to 6 letters or digits, such as GPS.' : db.schools.some((s) => s.code === code) ? 'Another school already uses this code.' : false,
       city: need(d.city, 'the city'),
       email: emailRule(d.email, true)
@@ -492,8 +507,10 @@ export const core = {
       plan: need(d.plan, 'a plan name'),
       renewsOn: isValidDate(d.renewsOn) ? false : 'Enter the renewal date.',
     });
+    const logo = cleanSchoolLogo(d.logo);
     const school: School = {
       id: nid(db, 'sch'), name: str(d.name), code, city: str(d.city), address: '', phone: '', email: str(d.email), domain, principal: str(d.adminName),
+      ...(logo ? { logo } : {}),
       status: 'active', modules: ['core', 'attendance', 'timetable', 'exams', 'fees', 'homework', 'communication'],
       subscription: { plan: str(d.plan), status: d.status || 'trial', renewsOn: d.renewsOn, billingContact: str(d.email), notes: '' },
       settings: defaultSettings(), calendarEditors: { teacher: null, student: null }, createdAt: todayISO(),
@@ -501,24 +518,25 @@ export const core = {
     db.schools.push(school);
     const y = Number(todayISO().slice(0, 4)) - (Number(todayISO().slice(5, 7)) < 4 ? 1 : 0);
     db.years.push({ id: nid(db, 'yr'), schoolId: school.id, name: `${y}–${String(y + 1).slice(2)}`, start: `${y}-04-01`, end: `${y + 1}-03-31`, current: true });
-    const adminUser = createAccount(db, school.id, 'admin', { name: str(d.adminName), email: str(d.adminEmail) });
+    const adminUser = await createAccount(db, school.id, 'admin', { name: str(d.adminName), email: str(d.adminEmail) });
     await firebaseHooks.syncUser(adminUser, INITIAL_PASSWORD);
     log(db, user, 'platform', school.id, 'Created school workspace', school.name);
     return { ...school, adminLoginId: adminUser.loginId, adminEmail: adminUser.email, temporaryPassword: INITIAL_PASSWORD };
   }),
 
-  updateSchoolByPlatform: (token: string | null, id: ID, d: { name: string; city: string; email: string; phone: string }) => run(async () => {
+  updateSchoolByPlatform: (token: string | null, id: ID, d: { name: string; city: string; email: string; phone: string; logo?: string }) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const s = db.schools.find((x) => x.id === id);
+    const s = getGlobalIndex(db).schoolById(id);
     if (!s) throw notFound('School');
-    check({ name: need(d.name, 'the school name'), city: need(d.city, 'the city'), email: emailRule(d.email, true) });
+    check({ name: need(d.name, 'the school name'), city: need(d.city, 'the city'), email: emailRule(d.email, true), logo: schoolLogoProblem(d.logo) });
     Object.assign(s, { name: str(d.name), city: str(d.city), email: str(d.email), phone: str(d.phone) });
+    applySchoolLogo(s, d.logo);
     log(db, user, 'platform', id, 'Updated school details', s.name);
   }),
 
   setSchoolStatus: (token: string | null, id: ID, status: School['status']) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const s = db.schools.find((x) => x.id === id);
+    const s = getGlobalIndex(db).schoolById(id);
     if (!s) throw notFound('School');
     s.status = status;
     log(db, user, 'platform', id, status === 'suspended' ? 'Suspended school workspace' : 'Reactivated school workspace', s.name);
@@ -526,7 +544,7 @@ export const core = {
 
   updateSubscription: (token: string | null, id: ID, d: Subscription) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const s = db.schools.find((x) => x.id === id);
+    const s = getGlobalIndex(db).schoolById(id);
     if (!s) throw notFound('School');
     check({ plan: need(d.plan, 'a plan name'), renewsOn: isValidDate(d.renewsOn) ? false : 'Enter the renewal date.', billingContact: emailRule(d.billingContact) });
     const before = `${s.subscription.plan}, ${s.subscription.status}`;
@@ -537,7 +555,7 @@ export const core = {
 
   setSchoolModule: (token: string | null, id: ID, key: ModuleKey, enabled: boolean) => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const s = db.schools.find((x) => x.id === id);
+    const s = getGlobalIndex(db).schoolById(id);
     const info = MODULES.find((m) => m.key === key);
     if (!s || !info) throw notFound('School or module');
     if (info.required) throw new ApiError('invalid', `${info.name} is part of every workspace and cannot be switched off.`);
@@ -562,6 +580,7 @@ export const core = {
 
   platformAudit: (token: string | null, filters?: { scope?: 'all' | 'platform' | 'school'; schoolId?: ID; query?: string }) => read(async () => {
     const { db } = await authorizePlatform(token);
+    const g = getGlobalIndex(db);
     const scopeFilter = filters?.scope ?? 'all';
     const schoolFilter = str(filters?.schoolId);
     const q = str(filters?.query).toLowerCase();
@@ -569,7 +588,7 @@ export const core = {
       .filter((a) => scopeFilter === 'all' || a.scope === scopeFilter)
       .filter((a) => !schoolFilter || a.schoolId === schoolFilter)
       .map((a) => {
-        const s = a.schoolId ? db.schools.find((x) => x.id === a.schoolId) : undefined;
+        const s = a.schoolId ? g.schoolById(a.schoolId) : undefined;
         return {
           ...a,
           actorName: a.actor,
@@ -583,19 +602,13 @@ export const core = {
 
   platformDashboard: (token: string | null) => read(async () => {
     const { db } = await authorizePlatform(token);
+    const g = getGlobalIndex(db);
     const activeSchools = db.schools.filter((s) => s.status === 'active').length;
     const suspendedSchools = db.schools.filter((s) => s.status === 'suspended').length;
-    const byRole = {
-      platform: db.users.filter((u) => u.role === 'platform').length,
-      admin: db.users.filter((u) => u.role === 'admin').length,
-      teacher: db.users.filter((u) => u.role === 'teacher').length,
-      student: db.users.filter((u) => u.role === 'student').length,
-      parent: db.users.filter((u) => u.role === 'parent').length,
-    };
-    const suspendedUsers = db.users.filter((u) => !u.active && !!u.suspendedReason).length;
+    const byRole = g.roleCounts();
+    const suspendedUsers = g.suspendedUserCount();
     const fcmDevices = db.fcmTokens.length;
-    const enrolledStudents = db.students.filter((s) => s.status === 'enrolled').length;
-    const activeTeachers = db.teachers.filter((t) => t.status === 'active').length;
+    const { enrolledStudents, activeTeachers } = g.globalCounts();
     const moduleUsage = MODULES.filter((m) => m.availability === 'available').map((m) => ({
       key: m.key,
       name: m.name,
@@ -611,7 +624,7 @@ export const core = {
       .map((a) => ({
         ...a,
         actorName: a.actor,
-        schoolName: a.schoolId ? (db.schools.find((s) => s.id === a.schoolId)?.name ?? 'School') : 'Platform',
+        schoolName: a.schoolId ? (g.schoolById(a.schoolId)?.name ?? 'School') : 'Platform',
       }));
     return {
       schools: { total: db.schools.length, active: activeSchools, suspended: suspendedSchools },
@@ -629,23 +642,23 @@ export const core = {
 
   platformUsers: (token: string | null) => read(async () => {
     const { db } = await authorizePlatform(token);
-    const schoolMap = new Map(db.schools.map((s) => [s.id, s]));
+    const g = getGlobalIndex(db);
     const order = ['platform', 'admin', 'teacher', 'parent', 'student'];
     return db.users
       .map((u) => {
-        const s = u.schoolId ? schoolMap.get(u.schoolId) : undefined;
+        const s = u.schoolId ? g.schoolById(u.schoolId) : undefined;
         let linked = 'Platform Owner';
         if (u.role === 'admin') linked = s ? `${s.name} Office` : 'School Office';
         else if (u.role === 'teacher') {
-          const t = db.teachers.find((x) => x.id === u.teacherId);
+          const t = g.teacherById(u.teacherId);
           linked = t ? `Emp ${t.employeeNo}` : 'Teacher';
         } else if (u.role === 'student') {
-          const st = db.students.find((x) => x.id === u.studentId);
-          const cls = st ? db.classes.find((c) => c.id === st.classId) : undefined;
+          const st = g.studentById(u.studentId);
+          const cls = st ? g.classById(st.classId) : undefined;
           linked = st ? `${st.admissionNo}${cls ? ` · ${label(cls)}` : ''}` : 'Student';
         } else if (u.role === 'parent') {
-          const g = db.guardians.find((x) => x.id === u.guardianId);
-          linked = g ? `${g.studentIds.length} linked student(s)` : 'Guardian';
+          const gu = g.guardianById(u.guardianId);
+          linked = gu ? `${gu.studentIds.length} linked student(s)` : 'Guardian';
         }
         return {
           ...publicUser(u),
@@ -663,7 +676,7 @@ export const core = {
 
   platformSetUserSuspension: (token: string | null, userId: ID, suspended: boolean, reason = '') => run(async () => {
     const { db, user } = await authorizePlatform(token);
-    const target = db.users.find((u) => u.id === userId);
+    const target = getGlobalIndex(db).userById(userId);
     if (!target) throw notFound('User account');
     if (target.id === user.id) throw new ApiError('invalid', 'You cannot suspend your own platform owner account.');
 
@@ -747,30 +760,36 @@ export const core = {
   // ── Reference data ──
   reference: (token: string | null) => read(async () => {
     const ctx = await authorize(token, ANY);
-    const { db, user, school } = ctx;
-    const clsIds = scopeClassIds(ctx);
-    const classView = (c: Ctx['db']['classes'][number]) => ({ ...c, label: label(c), classTeacher: db.teachers.find((t) => t.id === c.classTeacherId)?.name ?? '', students: db.students.filter((s) => s.classId === c.id && s.status === 'enrolled').length });
+    const { user, school } = ctx;
+    const idx = getIndex(ctx);
+    const clsIds = idx.scopeClassIds(user);
+    const classView = (c: Ctx['db']['classes'][number]) => ({
+      ...c,
+      label: label(c),
+      classTeacher: idx.teacherById(c.classTeacherId)?.name ?? '',
+      students: idx.studentsByClassId(c.id).filter((s) => s.status === 'enrolled').length,
+    });
     const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, undefined, { numeric: true });
-    const classes = inSchool(db.classes, school).filter((c) => clsIds.has(c.id)).map(classView).sort(byLabel);
-    const timetableIds = editsTimetable(user, school) ? new Set(inSchool(db.classes, school).map((c) => c.id)) : clsIds;
-    const timetableClasses = inSchool(db.classes, school).filter((c) => timetableIds.has(c.id)).map(classView).sort(byLabel);
-    const kids = scopeStudentIds(ctx);
+    const classes = idx.classes.filter((c) => clsIds.has(c.id)).map(classView).sort(byLabel);
+    const timetableIds = editsTimetable(user, school) ? new Set(idx.classes.map((c) => c.id)) : clsIds;
+    const timetableClasses = idx.classes.filter((c) => timetableIds.has(c.id)).map(classView).sort(byLabel);
+    const kids = idx.scopeStudentIds(user);
     const visibleTeacherIds = user.role === 'student' || user.role === 'parent'
       ? new Set([
-          ...inSchool(db.teaching, school).filter((t) => clsIds.has(t.classId)).map((t) => t.teacherId),
+          ...idx.teaching.filter((t) => clsIds.has(t.classId)).map((t) => t.teacherId),
           ...classes.map((c) => c.classTeacherId).filter((id): id is string => !!id),
         ])
       : null;
     return {
       classes,
-      subjects: inSchool(db.subjects, school),
-      teachers: inSchool(db.teachers, school)
+      subjects: idx.subjects,
+      teachers: idx.teachers
         .filter((t) => t.status === 'active' && (!visibleTeacherIds || visibleTeacherIds.has(t.id)))
         .map((t) => ({ id: t.id, name: t.name })),
-      teaching: inSchool(db.teaching, school).filter((t) => clsIds.has(t.classId)),
+      teaching: idx.teaching.filter((t) => clsIds.has(t.classId)),
       timetableClasses,
-      timetableTeaching: inSchool(db.teaching, school).filter((t) => timetableIds.has(t.classId)),
-      years: inSchool(db.years, school),
+      timetableTeaching: idx.teaching.filter((t) => timetableIds.has(t.classId)),
+      years: idx.years,
       myTeacherId: user.teacherId ?? null,
       myAttendanceSubjects: user.role === 'teacher'
         ? classes.map((c) => ({
@@ -785,22 +804,27 @@ export const core = {
               classLabel: c.label,
               isClassTeacher: true,
               subjects: (() => {
-                const active = classActiveSubjects(ctx, c.id);
-                const list = active.length ? active : inSchool(db.subjects, school).sort((a, b) => a.name.localeCompare(b.name));
+                const active = idx.classActiveSubjects(c.id);
+                const list = active.length ? active : idx.subjectsSorted();
                 return list.map((s) => ({ id: s.id, name: s.name, code: s.code }));
               })(),
             }))
           : [],
       children: user.role === 'student' || user.role === 'parent'
-        ? inSchool(db.students, school).filter((s) => kids.has(s.id)).map((s) => ({ id: s.id, name: s.name, classId: s.classId, classLabel: label(db.classes.find((c) => c.id === s.classId)), rollNo: s.rollNo, admissionNo: s.admissionNo }))
+        ? idx.students.filter((s) => kids.has(s.id)).map((s) => ({
+            id: s.id, name: s.name, classId: s.classId,
+            classLabel: label(idx.classById(s.classId)), rollNo: s.rollNo, admissionNo: s.admissionNo,
+          }))
         : [],
     };
   }),
 
   listEvents: (token: string | null, calendar?: CalendarKind) => read(async () => {
-    const { db, user, school } = await authorize(token, ANY);
+    const ctx = await authorize(token, ANY);
+    const { user, school } = ctx;
+    const idx = getIndex(ctx);
     const visible = visibleCalendars(user, school);
-    return inSchool(db.events, school)
+    return idx.events
       .filter((e) => visible.has(e.calendar) && (!calendar || e.calendar === calendar))
       .filter((e) => e.type !== 'exam' || hasModule(school, 'exams'))
       .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
@@ -808,43 +832,39 @@ export const core = {
 
   // ── Admin dashboard ──
   adminDashboard: (token: string | null) => read(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
     const today = todayISO();
-    const classes = inSchool(db.classes, school);
-    const recs = db.attendance.filter((a) => a.schoolId === school.id && a.date === today);
+    const classes = idx.classes;
+    const recs = idx.attendanceForDate(today);
     const totals = recs.reduce((acc, r) => { const c = countMarks(r.entries); acc.present += c.present + c.late; acc.absent += c.absent; acc.leave += c.leave; acc.total += c.total; return acc; }, { present: 0, absent: 0, leave: 0, total: 0 });
     const expectedRegisters = classes.flatMap((c) =>
-      classActiveSubjects(
-        { db, user, school },
-        c.id,
-      ).map((sub) => {
-        const rec = recs.find((r) => r.classId === c.id && r.subjectId === sub.id);
-        const facultyNames = [...new Set([
-          ...db.timetable.filter((t) => t.schoolId === school.id && t.classId === c.id && t.subjectId === sub.id).map((t) => t.teacherId),
-          ...db.teaching.filter((t) => t.schoolId === school.id && t.classId === c.id && t.subjectId === sub.id).map((t) => t.teacherId),
-        ])].map((tid) => db.teachers.find((t) => t.id === tid)?.name ?? '').filter(Boolean);
+      idx.classActiveSubjects(c.id).map((sub) => {
+        const rec = idx.attendanceForClassSubjectDate(c.id, sub.id, today);
+        const facultyNames = idx.teachersForClassSubject(c.id, sub.id).map((t) => t.name);
         return {
           classId: c.id,
           label: `${label(c)} · ${sub.name}`,
           classLabel: label(c),
           subjectId: sub.id,
           subjectName: sub.name,
-          classTeacher: facultyNames.join(', ') || db.teachers.find((t) => t.id === c.classTeacherId)?.name || 'Unassigned',
+          classTeacher: facultyNames.join(', ') || idx.teacherById(c.classTeacherId)?.name || 'Unassigned',
           taken: !!rec,
         };
       }),
     );
     const takenRegisters = expectedRegisters.filter((r) => r.taken).length;
-    const invoices = inSchool(db.invoices, school).map(invoiceView).filter((i) => !i.void);
+    const invoices = idx.invoices.map(invoiceView).filter((i) => !i.void);
     const seen = new Set<string>();
-    const upcoming = inSchool(db.events, school).filter((e) => e.type !== 'exam' || hasModule(school, 'exams'))
+    const upcoming = idx.events.filter((e) => e.type !== 'exam' || hasModule(school, 'exams'))
       .filter((e) => e.date >= today && e.date <= addDays(today, 30)).sort((a, b) => a.date.localeCompare(b.date))
       .filter((e) => { const key = `${e.date}|${e.title}|${e.type}`; if (seen.has(key)) return false; seen.add(key); return true; });
     return {
-      students: inSchool(db.students, school).filter((s) => s.status === 'enrolled').length,
-      teachers: inSchool(db.teachers, school).filter((t) => t.status === 'active').length,
+      students: idx.students.filter((s) => s.status === 'enrolled').length,
+      teachers: idx.teachers.filter((t) => t.status === 'active').length,
       classes: classes.length,
-      admissionsWaiting: inSchool(db.admissions, school).filter((a) => a.status === 'applied').length,
+      admissionsWaiting: idx.admissions.filter((a) => a.status === 'applied').length,
       attendance: hasModule(school, 'attendance') ? {
         workingDay: school.settings.workingDays.includes(weekday(today)),
         taken: takenRegisters, classes: expectedRegisters.length, ...totals,
@@ -855,40 +875,46 @@ export const core = {
         outstanding: invoices.reduce((a, i) => a + i.balance, 0), overdue: invoices.filter((i) => i.status === 'overdue').length,
       } : null,
       upcoming: upcoming.slice(0, 6),
-      notices: hasModule(school, 'communication') ? inSchool(db.announcements, school).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3) : null,
+      notices: hasModule(school, 'communication') ? idx.announcements.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3) : null,
       platformNotices: db.platformBroadcasts.filter((b) => broadcastVisibleTo(b, user)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5),
-      recent: db.audit.filter((a) => a.scope === 'school' && a.schoolId === school.id).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5),
+      recent: idx.schoolAudit.slice(0, 5),
     };
   }),
 
   // ── Students and guardians ──
   listStudents: (token: string | null) => read(async () => {
     const ctx = await authorize(token, STAFF);
-    const { db, school } = ctx;
-    const ids = scopeStudentIds(ctx);
-    return inSchool(db.students, school).filter((s) => ids.has(s.id)).map((s) => {
-      const acct = db.users.find((u) => u.studentId === s.id);
+    const idx = getIndex(ctx);
+    const ids = idx.scopeStudentIds(ctx.user);
+    return idx.students.filter((s) => ids.has(s.id)).map((s) => {
+      const acct = idx.userForStudent(s.id);
       return {
         ...s,
         email: acct?.email ?? s.email ?? '',
-        classLabel: label(db.classes.find((c) => c.id === s.classId)),
-        guardians: db.guardians.filter((g) => g.studentIds.includes(s.id)).map((g) => g.name).join(', '),
+        classLabel: label(idx.classById(s.classId)),
+        guardians: idx.guardiansForStudent(s.id).map((g) => g.name).join(', '),
       };
     }).sort((a, b) => a.classLabel.localeCompare(b.classLabel, undefined, { numeric: true }) || a.rollNo - b.rollNo);
   }),
 
   getStudent: (token: string | null, id: ID) => read(async () => {
     const ctx = await authorize(token, STAFF);
-    const { db, user } = ctx;
+    const { user } = ctx;
+    const idx = getIndex(ctx);
     const s = assertStudent(ctx, id);
-    const acct = db.users.find((u) => u.studentId === id);
-    const cls = db.classes.find((c) => c.id === s.classId);
+    const acct = idx.userForStudent(id);
+    const cls = idx.classById(s.classId);
     const email = acct?.email ?? s.email ?? '';
     return {
       student: { ...s, email },
       classLabel: label(cls),
-      classTeacher: db.teachers.find((t) => t.id === cls?.classTeacherId)?.name ?? '',
-      guardians: db.guardians.filter((g) => g.studentIds.includes(id)).map((g) => ({ ...g, otherChildren: user.role === 'admin' ? db.students.filter((x) => g.studentIds.includes(x.id) && x.id !== id).map((x) => x.name) : [] })),
+      classTeacher: idx.teacherById(cls?.classTeacherId)?.name ?? '',
+      guardians: idx.guardiansForStudent(id).map((g) => ({
+        ...g,
+        otherChildren: user.role === 'admin'
+          ? g.studentIds.filter((x) => x !== id).map((x) => idx.studentById(x)?.name).filter((n): n is string => !!n)
+          : [],
+      })),
     };
   }),
 
@@ -927,11 +953,11 @@ export const core = {
         const guardianCount = db.guardians.length;
         const st = await createStudent(ctx, d);
         created++;
-        const studentUser = db.users.find((u) => u.studentId === st.id);
+        const studentUser = getGlobalIndex(db).userForStudent(st.id);
         if (studentUser) accounts.push({ row: rowNo, name: st.name, loginId: studentUser.loginId, email: studentUser.email, role: 'student' });
         if (db.guardians.length > guardianCount) {
           const guardian = db.guardians[guardianCount];
-          const guardianUser = guardian && db.users.find((u) => u.guardianId === guardian.id);
+          const guardianUser = guardian && getGlobalIndex(db).userForGuardian(guardian.id);
           if (guardian && guardianUser) accounts.push({ row: rowNo, name: guardianUser.name, loginId: guardianUser.loginId, email: guardianUser.email, role: 'parent' });
         }
       } catch (e) {
@@ -945,17 +971,18 @@ export const core = {
   updateStudent: (token: string | null, id: ID, d: StudentInput) => run(async () => {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
     const s = assertStudent(ctx, id);
     const rules = studentRules(ctx, d, id);
     check({ ...rules, admissionNo: need(d.admissionNo, 'the admission number') || rules.admissionNo });
     const moved = s.classId !== d.classId;
-    if (moved) s.rollNo = Math.max(0, ...db.students.filter((x) => x.classId === d.classId).map((x) => x.rollNo)) + 1;
+    if (moved) s.rollNo = Math.max(0, ...idx.studentsByClassId(d.classId).map((x) => x.rollNo)) + 1;
     const nextEmail = str(d.email).toLowerCase();
     Object.assign(s, {
       name: str(d.name), dob: d.dob, gender: d.gender, classId: d.classId, address: str(d.address), admissionNo: str(d.admissionNo),
       ...(d.email !== undefined ? { email: nextEmail } : {}),
     });
-    const acct = db.users.find((u) => u.studentId === id);
+    const acct = idx.userForStudent(id);
     if (acct) {
       acct.name = s.name;
       if (d.email !== undefined) acct.email = nextEmail;
@@ -969,7 +996,7 @@ export const core = {
     const ctx = await authorize(token, ['admin']);
     const s = assertStudent(ctx, id);
     s.status = status;
-    const acct = ctx.db.users.find((u) => u.studentId === id && u.schoolId === ctx.school.id);
+    const acct = getIndex(ctx).userForStudent(id);
     if (acct) {
       if (status === 'enrolled' && acct.suspendedReason) {
         throw new ApiError('forbidden', `This account is suspended by the platform administrator (${acct.suspendedReason}). Only the platform owner can resume it.`);
@@ -982,20 +1009,25 @@ export const core = {
   }),
 
   listGuardians: (token: string | null) => read(async () => {
-    const { db, school } = await authorize(token, ['admin']);
-    return inSchool(db.guardians, school).map((g) => ({
-      ...g, children: db.students.filter((s) => g.studentIds.includes(s.id)).map((s) => ({ id: s.id, name: s.name, classLabel: label(db.classes.find((c) => c.id === s.classId)) })),
+    const ctx = await authorize(token, ['admin']);
+    const idx = getIndex(ctx);
+    return idx.guardians.map((g) => ({
+      ...g,
+      children: g.studentIds.map((sid) => idx.studentById(sid)).filter((s): s is Student => !!s).map((s) => ({
+        id: s.id, name: s.name, classLabel: label(idx.classById(s.classId)),
+      })),
     })).sort((a, b) => a.name.localeCompare(b.name));
   }),
 
   saveGuardian: (token: string | null, d: { name: string; relation: string; phone: string; email: string; studentId?: ID; studentIds?: ID[] }, id?: ID) => run(async () => {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
     const rawIds = Array.isArray(d.studentIds) ? d.studentIds : (d.studentId ? [d.studentId] : undefined);
     const linkedIds = rawIds
       ? [...new Set(rawIds.map((sid) => str(sid)).filter(Boolean))].map((sid) => assertStudent(ctx, sid).id)
       : undefined;
-    const accountId = id ? db.users.find((u) => u.guardianId === id)?.id : undefined;
+    const accountId = id ? idx.userForGuardian(id)?.id : undefined;
     check({
       name: need(d.name, 'the guardian’s name'),
       phone: need(d.phone, 'a contact phone number'),
@@ -1003,11 +1035,11 @@ export const core = {
       relation: need(d.relation, 'the relationship, such as Mother'),
     });
     if (id) {
-      const g = inSchool(db.guardians, school).find((x) => x.id === id);
+      const g = idx.guardianById(id);
       if (!g) throw notFound('Guardian');
       Object.assign(g, { name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: str(d.email) || g.email });
       if (linkedIds !== undefined) g.studentIds = linkedIds;
-      const acct = db.users.find((u) => u.guardianId === id);
+      const acct = idx.userForGuardian(id);
       if (acct) { acct.name = g.name; acct.email = g.email; await firebaseHooks.syncUser(acct); }
       log(db, user, 'school', school.id, 'Updated guardian', `${g.name}${linkedIds !== undefined ? ` (${linkedIds.length} paired student${linkedIds.length === 1 ? '' : 's'})` : ''}`);
       return g;
@@ -1015,9 +1047,9 @@ export const core = {
     const finalIds = linkedIds ?? [];
     const g = { id: nid(db, 'grd'), schoolId: school.id, name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: str(d.email) || `${slug(str(d.name))}.${db.seq}@${schoolDomain(school)}`, studentIds: finalIds };
     db.guardians.push(g);
-    const parentUser = createAccount(db, school.id, 'parent', { name: g.name, email: g.email, guardianId: g.id });
+    const parentUser = await createAccount(db, school.id, 'parent', { name: g.name, email: g.email, guardianId: g.id });
     await firebaseHooks.syncUser(parentUser, INITIAL_PASSWORD);
-    const linkedNames = finalIds.map((sid) => db.students.find((s) => s.id === sid)?.name ?? '').filter(Boolean);
+    const linkedNames = finalIds.map((sid) => idx.studentById(sid)?.name ?? '').filter(Boolean);
     log(db, user, 'school', school.id, 'Added guardian', `${g.name}${linkedNames.length ? `, paired with ${linkedNames.join(', ')}` : ''}`);
     return g;
   }),
@@ -1025,7 +1057,7 @@ export const core = {
   linkGuardian: (token: string | null, guardianId: ID, studentId: ID, linked: boolean) => run(async () => {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
-    const g = inSchool(db.guardians, school).find((x) => x.id === guardianId);
+    const g = getIndex(ctx).guardianById(guardianId);
     if (!g) throw notFound('Guardian');
     const st = assertStudent(ctx, studentId);
     g.studentIds = linked ? [...new Set([...g.studentIds, studentId])] : g.studentIds.filter((x) => x !== studentId);
@@ -1034,29 +1066,31 @@ export const core = {
 
   // ── Teachers, classes, subjects, academic years ──
   listTeachers: (token: string | null) => read(async () => {
-    const { db, school } = await authorize(token, ['admin']);
-    return inSchool(db.teachers, school).map((t) => ({
+    const ctx = await authorize(token, ['admin']);
+    const idx = getIndex(ctx);
+    return idx.teachers.map((t) => ({
       ...t,
-      classTeacherOf: db.classes.filter((c) => c.classTeacherId === t.id).map((c) => label(c)).join(', '),
-      teaches: [...new Set(db.teaching.filter((x) => x.teacherId === t.id).map((x) => db.subjects.find((s) => s.id === x.subjectId)?.name ?? ''))].join(', '),
-      classCount: new Set(db.teaching.filter((x) => x.teacherId === t.id).map((x) => x.classId)).size,
+      classTeacherOf: idx.classesWithClassTeacher(t.id).map((c) => label(c)).join(', '),
+      teaches: [...new Set(idx.teachingForTeacher(t.id).map((x) => idx.subjectById(x.subjectId)?.name ?? ''))].join(', '),
+      classCount: new Set(idx.teachingForTeacher(t.id).map((x) => x.classId)).size,
     })).sort((a, b) => a.name.localeCompare(b.name));
   }),
 
   saveTeacher: (token: string | null, d: { name: string; email: string; phone: string; employeeNo: string; joinedOn: string; status: 'active' | 'left' }, id?: ID) => run(async () => {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
-    const accountId = id ? db.users.find((u) => u.teacherId === id)?.id : undefined;
+    const idx = getIndex(ctx);
+    const accountId = id ? idx.userForTeacher(id)?.id : undefined;
     check({
       name: need(d.name, 'the teacher’s full name'), email: emailRule(d.email, true), joinedOn: isValidDate(d.joinedOn) ? false : 'Enter the joining date.',
-      employeeNo: need(d.employeeNo, 'an employee number') || (/[@\s]/.test(str(d.employeeNo)) ? 'The employee number cannot contain spaces or @.' : inSchool(db.teachers, school).some((t) => t.employeeNo === str(d.employeeNo) && t.id !== id) ? 'Another teacher already has this employee number.' : loginIdTaken(ctx, str(d.employeeNo), accountId) ? 'Another account already uses this employee number as its sign-in ID.' : false),
+      employeeNo: need(d.employeeNo, 'an employee number') || (/[@\s]/.test(str(d.employeeNo)) ? 'The employee number cannot contain spaces or @.' : idx.teachers.some((t) => t.employeeNo === str(d.employeeNo) && t.id !== id) ? 'Another teacher already has this employee number.' : loginIdTaken(ctx, str(d.employeeNo), accountId) ? 'Another account already uses this employee number as its sign-in ID.' : false),
     });
     const vals = { name: str(d.name), email: str(d.email), phone: str(d.phone), employeeNo: str(d.employeeNo), joinedOn: d.joinedOn, status: d.status || 'active' };
     if (id) {
-      const t = inSchool(db.teachers, school).find((x) => x.id === id);
+      const t = idx.teacherById(id);
       if (!t) throw notFound('Teacher');
       Object.assign(t, vals);
-      const acct = db.users.find((u) => u.teacherId === id);
+      const acct = idx.userForTeacher(id);
       if (acct) {
         if (t.status !== 'left' && acct.suspendedReason) {
           throw new ApiError('forbidden', `This staff account is suspended by the platform administrator (${acct.suspendedReason}). Only the platform owner can resume it.`);
@@ -1094,7 +1128,7 @@ export const core = {
         const employeeNo = str(row.employeeNo);
         const joinedOn = normalDate(row.joinedOn || todayISO());
         const status = ['left', 'inactive', 'not active', 'no'].includes(str(row.status).toLowerCase()) ? 'left' : 'active';
-        const duplicate = inSchool(db.teachers, school).some((t) => t.employeeNo.toLowerCase() === employeeNo.toLowerCase());
+        const duplicate = getIndex(ctx).teachers.some((t) => t.employeeNo.toLowerCase() === employeeNo.toLowerCase());
         const emailTaken = emailTakenGlobally(db, email);
         check({
           name: need(row.name, 'the teacher’s full name'),
@@ -1107,7 +1141,7 @@ export const core = {
           joinedOn, status,
         });
         created++;
-        const teacherUser = db.users.find((u) => u.teacherId === t.id);
+        const teacherUser = getGlobalIndex(db).userForTeacher(t.id);
         if (teacherUser) accounts.push({ row: rowNo, name: t.name, loginId: teacherUser.loginId, email: teacherUser.email, role: 'teacher' });
       } catch (e) {
         errors.push({ row: rowNo, message: importMessage(e) });
@@ -1118,15 +1152,17 @@ export const core = {
   }),
 
   saveClass: (token: string | null, d: { grade: string; section: string; room: string; classTeacherId: ID | '' }, id?: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const dup = inSchool(db.classes, school).some((c) => c.id !== id && c.grade.toLowerCase() === str(d.grade).toLowerCase() && c.section.toLowerCase() === str(d.section).toLowerCase());
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const dup = idx.classes.some((c) => c.id !== id && c.grade.toLowerCase() === str(d.grade).toLowerCase() && c.section.toLowerCase() === str(d.section).toLowerCase());
     check({
       grade: need(d.grade, 'the class name, such as Grade 6'), section: need(d.section, 'a section, such as A') || (dup ? 'This class and section already exist.' : false),
-      classTeacherId: d.classTeacherId && !inSchool(db.teachers, school).some((t) => t.id === d.classTeacherId) ? 'Choose a teacher from this school.' : false,
+      classTeacherId: d.classTeacherId && !idx.teacherById(d.classTeacherId) ? 'Choose a teacher from this school.' : false,
     });
     const vals = { grade: str(d.grade), section: str(d.section).toUpperCase(), room: str(d.room), classTeacherId: d.classTeacherId || null };
     if (id) {
-      const c = inSchool(db.classes, school).find((x) => x.id === id);
+      const c = idx.classById(id);
       if (!c) throw notFound('Class');
       Object.assign(c, vals);
       log(db, user, 'school', school.id, 'Updated class', label(c));
@@ -1139,11 +1175,13 @@ export const core = {
   }),
 
   deleteClass: (token: string | null, id: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const c = inSchool(db.classes, school).find((x) => x.id === id);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const c = idx.classById(id);
     if (!c) throw notFound('Class');
-    if (db.students.some((s) => s.classId === id)) throw new ApiError('invalid', `${label(c)} still has student records. Move the students to another class first.`);
-    if (db.attendance.some((a) => a.classId === id)) throw new ApiError('invalid', `${label(c)} has attendance history and cannot be deleted.`);
+    if (idx.students.some((s) => s.classId === id)) throw new ApiError('invalid', `${label(c)} still has student records. Move the students to another class first.`);
+    if (idx.attendance.some((a) => a.classId === id)) throw new ApiError('invalid', `${label(c)} has attendance history and cannot be deleted.`);
     db.classes = db.classes.filter((x) => x.id !== id);
     db.teaching = db.teaching.filter((x) => x.classId !== id);
     db.timetable = db.timetable.filter((x) => x.classId !== id);
@@ -1151,9 +1189,10 @@ export const core = {
   }),
 
   saveSubject: (token: string | null, d: { name: string; code: string }) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
     const code = str(d.code).toUpperCase();
-    check({ name: need(d.name, 'the subject name'), code: need(code, 'a short code, such as MAT') || (inSchool(db.subjects, school).some((s) => s.code === code) ? 'Another subject already uses this code.' : false) });
+    check({ name: need(d.name, 'the subject name'), code: need(code, 'a short code, such as MAT') || (getIndex(ctx).subjects.some((s) => s.code === code) ? 'Another subject already uses this code.' : false) });
     const s = { id: nid(db, 'sub'), schoolId: school.id, name: str(d.name), code };
     db.subjects.push(s);
     log(db, user, 'school', school.id, 'Added subject', s.name);
@@ -1161,10 +1200,12 @@ export const core = {
   }),
 
   deleteSubject: (token: string | null, id: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const s = inSchool(db.subjects, school).find((x) => x.id === id);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const s = idx.subjectById(id);
     if (!s) throw notFound('Subject');
-    if (db.marks.some((m) => m.subjectId === id) || db.homework.some((h) => h.subjectId === id) || db.attendance.some((a) => a.subjectId === id)) {
+    if (idx.marks.some((m) => m.subjectId === id) || idx.homework.some((h) => h.subjectId === id) || idx.attendance.some((a) => a.subjectId === id)) {
       throw new ApiError('invalid', `${s.name} has marks, homework, or attendance recorded against it and cannot be deleted.`);
     }
     db.subjects = db.subjects.filter((x) => x.id !== id);
@@ -1174,17 +1215,19 @@ export const core = {
   }),
 
   setTeaching: (token: string | null, classId: ID, subjectId: ID, teacherId: ID | '') => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const c = inSchool(db.classes, school).find((x) => x.id === classId);
-    const s = inSchool(db.subjects, school).find((x) => x.id === subjectId);
-    const t = teacherId ? inSchool(db.teachers, school).find((x) => x.id === teacherId) : null;
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const c = idx.classById(classId);
+    const s = idx.subjectById(subjectId);
+    const t = teacherId ? idx.teacherById(teacherId) : null;
     if (!c || !s || (teacherId && !t)) throw notFound('Class, subject or teacher');
-    const matchingSlots = db.timetable.filter((slot) => slot.schoolId === school.id && slot.classId === classId && slot.subjectId === subjectId);
+    const matchingSlots = idx.timetableForClassSubject(classId, subjectId);
     if (t) {
       for (const slot of matchingSlots) {
-        const clash = db.timetable.find((other) => other.schoolId === school.id && other.id !== slot.id && other.day === slot.day && other.period === slot.period && other.teacherId === t.id && other.classId !== classId);
+        const clash = idx.timetable.find((other) => other.id !== slot.id && other.day === slot.day && other.period === slot.period && other.teacherId === t.id && other.classId !== classId);
         if (clash) {
-          throw new ApiError('invalid', `${t.name} is already scheduled in ${label(db.classes.find((cl) => cl.id === clash.classId))} on day ${slot.day}, period ${slot.period}. Update the timetable slot first.`);
+          throw new ApiError('invalid', `${t.name} is already scheduled in ${label(idx.classById(clash.classId))} on day ${slot.day}, period ${slot.period}. Update the timetable slot first.`);
         }
       }
       for (const slot of matchingSlots) slot.teacherId = t.id;
@@ -1204,24 +1247,28 @@ export const core = {
   }),
 
   setCurrentYear: (token: string | null, id: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const y = inSchool(db.years, school).find((x) => x.id === id);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const y = idx.years.find((x) => x.id === id);
     if (!y) throw notFound('Academic year');
-    inSchool(db.years, school).forEach((x) => { x.current = x.id === id; });
+    idx.years.forEach((x) => { x.current = x.id === id; });
     log(db, user, 'school', school.id, 'Changed current academic year', y.name);
   }),
 
   // ── Admissions ──
   listAdmissions: (token: string | null) => read(async () => {
-    const { db, school } = await authorize(token, ['admin']);
-    return inSchool(db.admissions, school).map((a) => ({ ...a, classLabel: label(db.classes.find((c) => c.id === a.classId)) })).sort((a, b) => b.appliedOn.localeCompare(a.appliedOn));
+    const ctx = await authorize(token, ['admin']);
+    const idx = getIndex(ctx);
+    return idx.admissions.map((a) => ({ ...a, classLabel: label(idx.classById(a.classId)) })).sort((a, b) => b.appliedOn.localeCompare(a.appliedOn));
   }),
 
   createAdmission: (token: string | null, d: Pick<Admission, 'applicantName' | 'dob' | 'gender' | 'classId' | 'guardianName' | 'guardianRelation' | 'guardianPhone' | 'guardianEmail' | 'note'>) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
     check({
       applicantName: need(d.applicantName, 'the applicant’s full name'), dob: isValidDate(d.dob) && d.dob < todayISO() ? false : 'Enter a date of birth in the past.',
-      classId: inSchool(db.classes, school).some((c) => c.id === d.classId) ? false : 'Choose the class applied for.',
+      classId: getIndex(ctx).classById(d.classId) ? false : 'Choose the class applied for.',
       guardianName: need(d.guardianName, 'a parent or guardian’s name'), guardianPhone: need(d.guardianPhone, 'a contact phone number'), guardianEmail: emailRule(d.guardianEmail),
     });
     const a: Admission = { id: nid(db, 'adm'), schoolId: school.id, applicantName: str(d.applicantName), dob: d.dob, gender: d.gender || 'X', classId: d.classId, guardianName: str(d.guardianName), guardianRelation: str(d.guardianRelation) || 'Guardian', guardianPhone: str(d.guardianPhone), guardianEmail: str(d.guardianEmail), status: 'applied', appliedOn: todayISO(), note: str(d.note) };
@@ -1231,8 +1278,9 @@ export const core = {
   }),
 
   setAdmissionStatus: (token: string | null, id: ID, status: 'applied' | 'accepted' | 'rejected') => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const a = inSchool(db.admissions, school).find((x) => x.id === id);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const a = getIndex(ctx).admissionById(id);
     if (!a) throw notFound('Application');
     if (a.status === 'enrolled') throw new ApiError('invalid', 'This applicant is already enrolled.');
     a.status = status;
@@ -1241,7 +1289,7 @@ export const core = {
 
   enrollAdmission: (token: string | null, id: ID) => run(async () => {
     const ctx = await authorize(token, ['admin']);
-    const a = inSchool(ctx.db.admissions, ctx.school).find((x) => x.id === id);
+    const a = getIndex(ctx).admissionById(id);
     if (!a) throw notFound('Application');
     if (a.status !== 'accepted') throw new ApiError('invalid', 'Accept the application before enrolling the student.');
     const st = await createStudent(ctx, { name: a.applicantName, dob: a.dob, gender: a.gender, classId: a.classId, address: '', guardianName: a.guardianName, guardianRelation: a.guardianRelation, guardianPhone: a.guardianPhone, guardianEmail: a.guardianEmail });
@@ -1251,21 +1299,23 @@ export const core = {
 
   // ── Accounts and permissions ──
   listUsers: (token: string | null) => read(async () => {
-    const { db, school } = await authorize(token, ['admin']);
+    const ctx = await authorize(token, ['admin']);
+    const idx = getIndex(ctx);
     const order = ['admin', 'teacher', 'parent', 'student'];
-    return db.users.filter((u) => u.schoolId === school.id).map((u) => {
-      const st = db.students.find((s) => s.id === u.studentId);
-      const g = db.guardians.find((x) => x.id === u.guardianId);
-      const linked = u.role === 'student' ? label(db.classes.find((c) => c.id === st?.classId))
-        : u.role === 'parent' ? db.students.filter((s) => g?.studentIds.includes(s.id)).map((s) => s.name).join(', ') || 'No linked children'
-        : u.role === 'teacher' ? `${new Set(db.teaching.filter((t) => t.teacherId === u.teacherId).map((t) => t.classId)).size} assigned classes` : 'Whole school';
-      return { ...publicUser(u), linked, extraClassIds: (u.extraClassIds ?? []).filter((id) => db.classes.some((c) => c.id === id && c.schoolId === school.id)) };
+    return idx.users.map((u) => {
+      const st = idx.studentById(u.studentId);
+      const g = idx.guardianById(u.guardianId);
+      const linked = u.role === 'student' ? label(idx.classById(st?.classId))
+        : u.role === 'parent' ? (g?.studentIds.map((sid) => idx.studentById(sid)?.name).filter(Boolean).join(', ') || 'No linked children')
+        : u.role === 'teacher' ? `${new Set(idx.teachingForTeacher(u.teacherId ?? '').map((t) => t.classId)).size} assigned classes` : 'Whole school';
+      return { ...publicUser(u), linked, extraClassIds: (u.extraClassIds ?? []).filter((id) => !!idx.classById(id)) };
     }).sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.name.localeCompare(b.name));
   }),
 
   setUserActive: (token: string | null, id: ID, active: boolean) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const u = db.users.find((x) => x.id === id && x.schoolId === school.id);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const u = getIndex(ctx).userById(id);
     if (!u) throw notFound('Account');
     if (u.id === user.id) throw new ApiError('invalid', 'You cannot deactivate your own account.');
     if (active && u.suspendedReason) {
@@ -1278,53 +1328,59 @@ export const core = {
   }),
 
   setExtraAccess: (token: string | null, userId: ID, classIds: ID[]) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    const u = db.users.find((x) => x.id === userId && x.schoolId === school.id && x.role === 'teacher');
-    if (!u) throw notFound('Teacher account');
-    const valid = classIds.filter((id) => db.classes.some((c) => c.id === id && c.schoolId === school.id));
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const u = idx.userById(userId);
+    if (!u || u.role !== 'teacher') throw notFound('Teacher account');
+    const valid = classIds.filter((id) => !!idx.classById(id));
     u.extraClassIds = valid;
-    log(db, user, 'school', school.id, 'Changed additional class access', `${u.name}: ${valid.map((id) => label(db.classes.find((c) => c.id === id))).join(', ') || 'none'}`);
+    log(db, user, 'school', school.id, 'Changed additional class access', `${u.name}: ${valid.map((id) => label(idx.classById(id))).join(', ') || 'none'}`);
   }),
 
   passwordResetTargets: (token: string | null) => read(async () => {
-    const { db, user, school } = await authorize(token, ['admin', 'teacher']);
+    const ctx = await authorize(token, ['admin', 'teacher']);
+    const { user, school } = ctx;
     if (!canResetPasswords(user, school)) {
       throw new ApiError('forbidden', 'Only the school office or the calendar and timetable faculty can reset passwords.');
     }
-    return db.users
-      .filter((u) => u.schoolId === school.id && u.active && u.id !== user.id && (u.role === 'teacher' || u.role === 'student'))
+    const idx = getIndex(ctx);
+    return idx.users
+      .filter((u) => u.active && u.id !== user.id && (u.role === 'teacher' || u.role === 'student'))
       .map((u) => ({
         id: u.id, name: u.name, role: u.role, loginId: u.loginId, email: u.email,
         classLabel: u.role === 'student'
-          ? label(db.classes.find((c) => c.id === db.students.find((s) => s.id === u.studentId)?.classId))
+          ? label(idx.classById(idx.studentById(u.studentId)?.classId))
           : '',
       }))
       .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
   }),
 
   resetUserPassword: (token: string | null, userId: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin', 'teacher']);
+    const ctx = await authorize(token, ['admin', 'teacher']);
+    const { db, user, school } = ctx;
     if (!canResetPasswords(user, school)) {
       throw new ApiError('forbidden', 'Only the school office or the calendar and timetable faculty can reset passwords.');
     }
-    const target = db.users.find((u) => u.id === userId && u.schoolId === school.id);
+    const target = getIndex(ctx).userById(userId);
     if (!target) throw notFound('Account');
     if (target.id === user.id) throw new ApiError('invalid', 'Use Change password for your own account.');
     if (target.role !== 'teacher' && target.role !== 'student') {
       throw new ApiError('forbidden', 'Only the passwords of teachers and students are reset here. Other accounts use their own portal.');
     }
     if (!target.active) throw new ApiError('invalid', 'This account is deactivated. Reactivate it before resetting the password.');
-    issueInitialPassword(db, target);
+    await issueInitialPassword(db, target);
     await firebaseHooks.resetPassword(target, INITIAL_PASSWORD);
     log(db, user, 'school', school.id, 'Reset a forgotten password', `${target.name} (${target.loginId})`);
     return { id: target.id, name: target.name, loginId: target.loginId, temporaryPassword: INITIAL_PASSWORD };
   }),
 
   // ── School profile, settings, calendar, audit ──
-  updateSchoolProfile: (token: string | null, d: { name: string; address: string; city: string; phone: string; email: string; principal: string }) => run(async () => {
+  updateSchoolProfile: (token: string | null, d: { name: string; address: string; city: string; phone: string; email: string; principal: string; logo?: string }) => run(async () => {
     const { db, user, school } = await authorize(token, ['admin']);
-    check({ name: need(d.name, 'the school name'), city: need(d.city, 'the city'), email: emailRule(d.email, true), principal: need(d.principal, 'the principal’s name') });
+    check({ name: need(d.name, 'the school name'), city: need(d.city, 'the city'), email: emailRule(d.email, true), logo: schoolLogoProblem(d.logo), principal: need(d.principal, 'the principal’s name') });
     Object.assign(school, { name: str(d.name), address: str(d.address), city: str(d.city), phone: str(d.phone), email: str(d.email), principal: str(d.principal) });
+    applySchoolLogo(school, d.logo);
     log(db, user, 'school', school.id, 'Updated school profile', school.name);
   }),
 
@@ -1342,10 +1398,11 @@ export const core = {
   }),
 
   setCalendarEditor: (token: string | null, calendar: CalendarKind, teacherId: ID | '') => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
     if (calendar !== 'teacher' && calendar !== 'student') throw new ApiError('invalid', 'Choose the teacher or student calendar.');
-    const t = teacherId ? inSchool(db.teachers, school).find((x) => x.id === teacherId && x.status === 'active') : null;
-    if (teacherId && !t) throw notFound('Teacher');
+    const t = teacherId ? getIndex(ctx).teacherById(teacherId) : undefined;
+    if (teacherId && (!t || t.status !== 'active')) throw notFound('Teacher');
     school.calendarEditors[calendar] = t?.id ?? null;
     log(db, user, 'school', school.id, t ? 'Assigned calendar editor' : 'Removed calendar editor',
       `${calendar === 'teacher' ? 'Teacher' : 'Student'} calendar: ${t ? t.name : 'no editor'}`);
@@ -1353,14 +1410,15 @@ export const core = {
   }),
 
   saveEvent: (token: string | null, d: Pick<CalendarEvent, 'title' | 'date' | 'type' | 'calendar'> & { details?: string }, id?: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['teacher']);
+    const ctx = await authorize(token, ['teacher']);
+    const { db, user, school } = ctx;
     check({ title: need(d.title, 'a title'), date: isValidDate(d.date) ? false : 'Enter the date.' });
     if (d.calendar !== 'teacher' && d.calendar !== 'student') throw new ApiError('invalid', 'Choose a calendar.');
     if (!editsCalendar(user, school, d.calendar)) {
       throw new ApiError('forbidden', `Only the teacher assigned to the ${d.calendar === 'teacher' ? 'teacher' : 'student'} calendar can change it.`);
     }
     if (id) {
-      const e = inSchool(db.events, school).find((x) => x.id === id);
+      const e = getIndex(ctx).eventById(id);
       if (!e) throw notFound('Calendar entry');
       if (!editsCalendar(user, school, e.calendar)) throw new ApiError('forbidden', 'Only the teacher assigned to this calendar can change it.');
       Object.assign(e, { title: str(d.title), date: d.date, type: d.type || 'event', calendar: d.calendar, details: str(d.details), createdBy: user.name });
@@ -1377,8 +1435,9 @@ export const core = {
   }),
 
   deleteEvent: (token: string | null, id: ID) => run(async () => {
-    const { db, user, school } = await authorize(token, ['teacher']);
-    const e = inSchool(db.events, school).find((x) => x.id === id);
+    const ctx = await authorize(token, ['teacher']);
+    const { db, user, school } = ctx;
+    const e = getIndex(ctx).eventById(id);
     if (!e) throw notFound('Calendar entry');
     if (!editsCalendar(user, school, e.calendar)) throw new ApiError('forbidden', 'Only the teacher assigned to this calendar can remove entries.');
     db.events = db.events.filter((x) => x.id !== id);
@@ -1386,7 +1445,7 @@ export const core = {
   }),
 
   schoolAudit: (token: string | null) => read(async () => {
-    const { db, school } = await authorize(token, ['admin']);
-    return db.audit.filter((a) => a.scope === 'school' && a.schoolId === school.id).sort((a, b) => b.at.localeCompare(a.at));
+    const ctx = await authorize(token, ['admin']);
+    return getIndex(ctx).schoolAudit;
   }),
 };

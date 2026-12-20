@@ -111,6 +111,7 @@ class SchoolModel {
     required this.calendarEditors,
     required this.createdAt,
     this.subscription,
+    this.logo,
   });
 
   final String id;
@@ -127,6 +128,7 @@ class SchoolModel {
   final Map<String, String?> calendarEditors;
   final String createdAt;
   final Map<String, dynamic>? subscription;
+  final String? logo;
 
   bool hasModule(String key) => key == 'core' || modules.contains(key);
   bool get studentsCanSeeFees => settings['studentsCanSeeFees'] == true;
@@ -153,6 +155,7 @@ class SchoolModel {
       },
       createdAt: j['createdAt'] as String? ?? '',
       subscription: j['subscription'] as Map<String, dynamic>?,
+      logo: j['logo'] as String?,
     );
   }
 }

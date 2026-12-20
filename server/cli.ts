@@ -2,6 +2,7 @@
  * Production CLI utilities for Kaksha ERP:
  *   npm run setup:superadmin  -> Create a Platform Owner / Super Admin in PostgreSQL & Firebase Auth
  *   npm run db:clean          -> Reset PostgreSQL to a clean empty database (0 demo accounts/schools)
+ *   npm run db:restore -- <backup.json> -> Restore a pre-migration JSON backup (rollback path)
  */
 import 'dotenv/config';
 import { createInterface } from 'node:readline/promises';
@@ -9,7 +10,8 @@ import { stdin as input, stdout as output } from 'node:process';
 import { loginIdFor, passwordProblem } from './src/domain/accounts';
 import { hashPassword } from './src/server/passwords';
 import { createEmptyDatabase, DB_VERSION } from './src/server/seed';
-import { bootstrap, createPool, ensureDatabase, saveDatabase } from './database';
+import { readFile } from 'node:fs/promises';
+import { bootstrap, createPool, ensureDatabase, initSchema, restoreDatabaseBackup, saveDatabase } from './database';
 import { initFirebaseAdmin, isFirebaseReady, syncFirebaseUser } from './firebase';
 
 const databaseUrl = process.env.DATABASE_URL ?? 'postgresql://postgres@127.0.0.1:5433/kaksha_erp';
@@ -24,9 +26,10 @@ function argValue(flag: string): string {
 
 async function main() {
   const cmd = process.argv[2] ?? '';
-  if (cmd !== 'create-superadmin' && cmd !== 'db-clean') {
+  if (cmd !== 'create-superadmin' && cmd !== 'db-clean' && cmd !== 'restore-backup') {
     console.log('Usage:');
     console.log('  npm run db:clean [-- --yes]');
+    console.log('  npm run db:restore -- <backup.json> [--yes]');
     console.log('  npm run setup:superadmin [-- --name "Your Name" --email "owner@domain.com" --password "StrongPassword"]');
     process.exit(1);
   }
@@ -46,12 +49,26 @@ async function main() {
         }
       }
       const empty = createEmptyDatabase();
-      await pool.query(`CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, version INTEGER NOT NULL, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
-      await pool.query(`CREATE TABLE IF NOT EXISTS fcm_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'web', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
-      await pool.query('DELETE FROM fcm_tokens');
+      await initSchema(pool);
       await saveDatabase(pool, empty);
       console.log(`[db] wiped old data and initialized clean production database (schema version ${DB_VERSION}, 0 schools, 0 accounts).`);
       console.log('Next step: run `npm run setup:superadmin` to create your first Super Admin account.');
+      return;
+    }
+
+    if (cmd === 'restore-backup') {
+      const file = argValue('file') || process.argv[3] || '';
+      if (!file) throw new Error('Provide the backup JSON path: npm run db:restore -- backups/<file>.json --yes');
+      const raw = await readFile(file, 'utf8');
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { throw new Error('The backup file is not valid JSON.'); }
+      const confirmed = process.argv.includes('--yes');
+      if (!confirmed) {
+        const answer = (await rl.question(`This will replace current database rows with the snapshot in ${file}. Type RESTORE to continue: `)).trim();
+        if (answer !== 'RESTORE') { console.log('Aborted.'); return; }
+      }
+      const restored = await restoreDatabaseBackup(pool, parsed);
+      console.log(`[db] restored backup from ${file} (schema version ${restored.version}, ${restored.schools.length} schools, ${restored.users.length} accounts).`);
       return;
     }
 
@@ -77,7 +94,7 @@ async function main() {
       email,
       active: true,
       loginId: loginIdFor(id, 'platform'),
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       mustChangePassword: false,
     };
     state.users.push(user);

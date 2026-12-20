@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
+import '../../core/theme.dart';
 import '../../core/toast.dart';
 import '../../data/repositories/session_controller.dart';
 import '../../domain/models.dart';
@@ -355,6 +356,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
       title: 'School profile',
       initial: {
         'name': s.name,
+        'logo': s.logo ?? '',
         'city': s.city,
         'address': s.address,
         'phone': s.phone,
@@ -363,6 +365,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
       },
       fields: const [
         FormFieldSpec(name: 'name', label: 'School name', requiredField: true),
+        FormFieldSpec(name: 'logo', label: 'School logo', type: FieldType.image, hint: 'Optional PNG, JPEG or WebP under 1 MB. This appears on student report cards.'),
         FormFieldSpec(name: 'principal', label: 'Principal name', requiredField: true),
         FormFieldSpec(name: 'city', label: 'City', requiredField: true),
         FormFieldSpec(name: 'address', label: 'Address', type: FieldType.textarea),
@@ -472,15 +475,35 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
           ),
           PanelCard(
             title: 'School profile',
-            child: DetailList(
-              items: [
-                ('School name', school.name),
-                ('Code', school.code),
-                ('Principal', school.principal.isNotEmpty ? school.principal : '—'),
-                ('City', school.city),
-                ('Address', school.address.isNotEmpty ? school.address : '—'),
-                ('Phone', school.phone.isNotEmpty ? school.phone : '—'),
-                ('Office email', school.email),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    SchoolLogo(logo: school.logo, size: 56),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        school.logo == null || school.logo!.isEmpty
+                            ? 'No school logo uploaded yet. Use Edit profile to add one for report cards.'
+                            : 'Shown with the school name on student report cards.',
+                        style: const TextStyle(color: KakshaColors.muted, fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 24),
+                DetailList(
+                  items: [
+                    ('School name', school.name),
+                    ('Code', school.code),
+                    ('Principal', school.principal.isNotEmpty ? school.principal : '—'),
+                    ('City', school.city),
+                    ('Address', school.address.isNotEmpty ? school.address : '—'),
+                    ('Phone', school.phone.isNotEmpty ? school.phone : '—'),
+                    ('Office email', school.email),
+                  ],
+                ),
               ],
             ),
           ),

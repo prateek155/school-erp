@@ -746,6 +746,7 @@ class _ClassResultsScreenState extends State<ClassResultsScreen> {
         final exam = d['exam'] as Map<String, dynamic>;
         final subjects = (d['subjects'] as List<dynamic>).map((e) => e.toString()).toList();
         final rows = (d['rows'] as List<dynamic>).cast<Map<String, dynamic>>();
+        final sharedSchool = (d['school'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -779,7 +780,13 @@ class _ClassResultsScreenState extends State<ClassResultsScreen> {
                   TableCol(
                     head: 'Actions',
                     cell: (r) => OutlinedButton(
-                      onPressed: () => showReportCardDialog(context, r),
+                      onPressed: () => showReportCardDialog(context, {
+                        ...r,
+                        'school': {
+                          ...(r['school'] as Map<String, dynamic>? ?? const <String, dynamic>{}),
+                          ...sharedSchool,
+                        },
+                      }),
                       child: const Text('Report card'),
                     ),
                   ),
@@ -812,15 +819,27 @@ Future<void> showReportCardDialog(BuildContext context, Map<String, dynamic> car
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(school['name'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      Text(school['address'] as String? ?? '', style: const TextStyle(fontSize: 12, color: KakshaColors.muted)),
-                    ]),
+                    SchoolLogo(logo: school['logo'] as String?, size: 52),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(school['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                          if ((school['address'] as String? ?? '').isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(school['address'] as String? ?? '', style: const TextStyle(fontSize: 12, color: KakshaColors.muted)),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                       const Text('Report card', style: TextStyle(fontWeight: FontWeight.w700)),
-                      Text(exam['name'] as String),
+                      Text(exam['name'] as String? ?? ''),
                     ]),
                   ],
                 ),

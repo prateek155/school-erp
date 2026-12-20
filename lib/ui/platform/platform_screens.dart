@@ -63,6 +63,7 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
       submitLabel: 'Create workspace',
       initial: {
         'name': '',
+        'logo': '',
         'code': '',
         'city': '',
         'email': '',
@@ -74,6 +75,7 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
       },
       fields: const [
         FormFieldSpec(name: 'name', label: 'School name', requiredField: true),
+        FormFieldSpec(name: 'logo', label: 'School logo', type: FieldType.image, hint: 'Optional PNG, JPEG or WebP under 1 MB. You can add or change it later.'),
         FormFieldSpec(name: 'code', label: 'Short code', requiredField: true, hint: '2 to 6 letters or digits, e.g. GPS.'),
         FormFieldSpec(name: 'city', label: 'City', requiredField: true),
         FormFieldSpec(name: 'email', label: 'School office email', type: FieldType.email, requiredField: true, hint: 'Domain becomes the sign-in domain for teachers and students.'),
@@ -314,9 +316,10 @@ class _PlatformSchoolDetailScreenState extends State<PlatformSchoolDetailScreen>
                         onPressed: () => showFormDialog(
                           context,
                           title: 'Edit school details',
-                          initial: {'name': s.name, 'city': s.city, 'email': s.email, 'phone': s.phone},
+                          initial: {'name': s.name, 'city': s.city, 'email': s.email, 'phone': s.phone, 'logo': s.logo ?? ''},
                           fields: const [
                             FormFieldSpec(name: 'name', label: 'School name', requiredField: true),
+                            FormFieldSpec(name: 'logo', label: 'School logo', type: FieldType.image, hint: 'PNG, JPEG or WebP under 1 MB. Leave empty to remove the logo and use the default icon.'),
                             FormFieldSpec(name: 'city', label: 'City', requiredField: true),
                             FormFieldSpec(name: 'phone', label: 'Phone', type: FieldType.phone),
                             FormFieldSpec(name: 'email', label: 'Office email', type: FieldType.email, requiredField: true),
@@ -330,12 +333,32 @@ class _PlatformSchoolDetailScreenState extends State<PlatformSchoolDetailScreen>
                         child: const Text('Edit details'),
                       ),
                     ],
-                    child: DetailList(items: [
-                      ('Office email', s.email),
-                      ('Phone', s.phone),
-                      ('City', s.city),
-                      ('Principal', s.principal),
-                    ]),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            SchoolLogo(logo: s.logo, size: 56),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                s.logo == null || s.logo!.isEmpty
+                                    ? 'No logo uploaded yet. Use Edit details to add one.'
+                                    : 'School logo shown beside the school name on report cards.',
+                                style: const TextStyle(color: KakshaColors.muted, fontSize: 12.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 24),
+                        DetailList(items: [
+                          ('Office email', s.email),
+                          ('Phone', s.phone),
+                          ('City', s.city),
+                          ('Principal', s.principal),
+                        ]),
+                      ],
+                    ),
                   ),
                 ),
               ],

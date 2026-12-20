@@ -4,6 +4,7 @@ class StorageService {
   static const _kSessionToken = 'kaksha_erp_session_token';
   static const _kKioskKey = 'kaksha_erp_kiosk_key';
   static const _kFcmToken = 'kaksha_erp_fcm_token';
+  static const _kServerUrl = 'kaksha_erp_server_url';
 
   Future<String?> readSessionToken() async {
     final prefs = await SharedPreferences.getInstance();
@@ -45,6 +46,21 @@ class StorageService {
       await prefs.remove(_kFcmToken);
     } else {
       await prefs.setString(_kFcmToken, token);
+    }
+  }
+
+  Future<String?> readServerUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_kServerUrl);
+  }
+
+  Future<void> saveServerUrl(String? url) async {
+    final prefs = await SharedPreferences.getInstance();
+    final clean = (url ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isEmpty) {
+      await prefs.remove(_kServerUrl);
+    } else {
+      await prefs.setString(_kServerUrl, clean);
     }
   }
 }

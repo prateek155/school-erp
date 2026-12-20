@@ -11,7 +11,8 @@ import {
   randomLivenessAction, requireLiveEmbedding, secretMatches, type LiveFaceInput,
 } from './face';
 import { firebaseHooks } from './hooks';
-import { check, inSchool, log, need, nid, read, run, runChanged, str } from './util';
+import { getIndex } from './queryIndex';
+import { check, log, need, nid, read, run, runChanged, str } from './util';
 
 const STATUSES: StaffAttendanceStatus[] = ['present', 'half_day', 'late', 'early_leave', 'leave', 'absent', 'holiday'];
 const SESSIONS: StaffSession[] = ['full', 'morning', 'afternoon'];
@@ -29,30 +30,30 @@ const isCounted = (r: StaffAttendance) => r.status !== 'holiday';
 function teacherOf(ctx: Ctx) {
   const id = ctx.user.teacherId;
   if (!id) throw new ApiError('forbidden', 'This account is not linked to a teacher record.');
-  const teacher = ctx.db.teachers.find((t) => t.id === id && t.schoolId === ctx.school.id);
+  const teacher = getIndex(ctx).teacherById(id);
   if (!teacher) throw notFound('Teacher');
   return teacher;
 }
 
 function teacherInSchool(ctx: Ctx, id: ID) {
-  const teacher = ctx.db.teachers.find((t) => t.id === id && t.schoolId === ctx.school.id);
+  const teacher = getIndex(ctx).teacherById(id);
   if (!teacher) throw notFound('Teacher');
   return teacher;
 }
 
 const recordFor = (ctx: Ctx, teacherId: ID, date: string) =>
-  ctx.db.staffAttendance.find((r) => r.schoolId === ctx.school.id && r.teacherId === teacherId && r.date === date);
+  getIndex(ctx).staffAttendanceForTeacherDate(teacherId, date);
 
 const templateFor = (ctx: Ctx, teacherId: ID) =>
-  ctx.db.faceTemplates.find((f) => f.schoolId === ctx.school.id && f.teacherId === teacherId);
+  getIndex(ctx).templateForTeacher(teacherId);
 
 function view(ctx: Ctx, r: StaffAttendance) {
-  const t = ctx.db.teachers.find((x) => x.id === r.teacherId);
+  const t = getIndex(ctx).teacherById(r.teacherId);
   return { ...r, teacherName: t?.name ?? 'Teacher', employeeNo: t?.employeeNo ?? '' };
 }
 
 function requestView(ctx: Ctx, r: StaffRequest) {
-  const t = ctx.db.teachers.find((x) => x.id === r.teacherId);
+  const t = getIndex(ctx).teacherById(r.teacherId);
   return { ...r, teacherName: t?.name ?? 'Teacher', employeeNo: t?.employeeNo ?? '' };
 }
 
@@ -144,7 +145,7 @@ function issueDeviceCodes(device: KioskDevice) {
 function activeKioskForKey(ctx: Ctx, kioskKey: unknown): KioskDevice | undefined {
   const raw = str(kioskKey);
   if (!raw) return undefined;
-  return inSchool(ctx.db.kioskDevices, ctx.school).find((d) => d.status === 'active' && secretMatches(raw, d.kioskKeyHash));
+  return getIndex(ctx).kioskDevices.find((d) => d.status === 'active' && secretMatches(raw, d.kioskKeyHash));
 }
 
 function requireKiosk(ctx: Ctx, kioskKey: unknown): KioskDevice {
@@ -218,14 +219,14 @@ export function cancelActiveSchoolFaceJobs(db: Database, schoolId: ID, message: 
   return cancelActiveJobs(db, schoolId, () => true, message);
 }
 
-function jobView(db: Database, job: FaceJob) {
-  const device = db.kioskDevices.find((d) => d.id === job.deviceId && d.schoolId === job.schoolId);
+function jobView(db: Database, job: FaceJob, device?: KioskDevice) {
+  const deviceRow = device ?? db.kioskDevices.find((d) => d.id === job.deviceId && d.schoolId === job.schoolId);
   const created = Date.parse(job.createdAt);
   const expires = Date.parse(job.expiresAt);
   return {
     id: job.id, status: job.status, purpose: job.purpose, action: job.action,
     instruction: INSTRUCTIONS[job.action],
-    deviceName: device?.name ?? 'School kiosk',
+    deviceName: deviceRow?.name ?? 'School kiosk',
     createdAt: job.createdAt, expiresAt: job.expiresAt,
     expiresInMs: Number.isFinite(expires) ? Math.max(0, expires - Date.now()) : 0,
     ttlSeconds: Number.isFinite(created) && Number.isFinite(expires) ? Math.max(1, Math.round((expires - created) / 1000)) : 0,
@@ -333,14 +334,15 @@ export const staff = {
   myStaffAttendance: (token: string | null, kioskKey?: string) => runChanged(async () => {
     const ctx = await authorize(token, ['teacher'], 'attendance');
     const teacher = teacherOf(ctx);
+    const idx = getIndex(ctx);
     const today = todayISO();
     const since = addDays(today, -90);
-    const rows = inSchool(ctx.db.staffAttendance, ctx.school)
-      .filter((r) => r.teacherId === teacher.id && r.date >= since)
+    const rows = idx.staffAttendanceForTeacher(teacher.id)
+      .filter((r) => r.date >= since)
       .sort((a, b) => b.date.localeCompare(a.date));
-    const template = templateFor(ctx, teacher.id);
-    const pending = inSchool(ctx.db.staffRequests, ctx.school)
-      .filter((r) => r.teacherId === teacher.id && r.status === 'pending')
+    const template = idx.templateForTeacher(teacher.id);
+    const pending = idx.staffRequestsForTeacher(teacher.id)
+      .filter((r) => r.status === 'pending')
       .sort((a, b) => a.date.localeCompare(b.date));
     const faceEnabled = hasFaceAttendance(ctx.school);
     const device = faceEnabled ? activeKioskForKey(ctx, kioskKey) : undefined;
@@ -368,18 +370,25 @@ export const staff = {
     if (d.from > d.to) throw new ApiError('invalid', 'The start date cannot be after the end date.');
     if (d.to > addDays(d.from, 366)) throw new ApiError('invalid', 'Choose a range of up to one year.');
     const today = todayISO();
-    const rows = inSchool(ctx.db.staffAttendance, ctx.school).filter((r) => r.date >= d.from && r.date <= d.to);
-    const teachers = inSchool(ctx.db.teachers, ctx.school)
+    const idx = getIndex(ctx);
+    const rows = idx.staffAttendance.filter((r) => r.date >= d.from && r.date <= d.to);
+    const teachers = idx.teachers
       .filter((t) => t.status === 'active')
       .sort((a, b) => a.name.localeCompare(b.name));
+    const rowsByTeacher = new Map<ID, StaffAttendance[]>();
+    for (const r of rows) {
+      let list = rowsByTeacher.get(r.teacherId);
+      if (!list) { list = []; rowsByTeacher.set(r.teacherId, list); }
+      list.push(r);
+    }
     const staffRows = teachers.map((t) => {
-      const mine = rows.filter((r) => r.teacherId === t.id);
-      const todayRecord = recordFor(ctx, t.id, today);
+      const mine = rowsByTeacher.get(t.id) ?? [];
+      const todayRecord = idx.staffAttendanceForTeacherDate(t.id, today);
       return {
         teacherId: t.id, name: t.name, employeeNo: t.employeeNo, email: t.email,
         summary: summaryFor(mine),
         today: todayRecord ? view(ctx, todayRecord) : null,
-        faceEnrolled: !!templateFor(ctx, t.id),
+        faceEnrolled: !!idx.templateForTeacher(t.id),
       };
     });
     const all = rows.filter(isCounted);
@@ -388,7 +397,7 @@ export const staff = {
       faceEnabled: hasFaceAttendance(ctx.school),
       summary: summaryFor(all),
       rows: staffRows,
-      pendingRequests: inSchool(ctx.db.staffRequests, ctx.school).filter((r) => r.status === 'pending').length,
+      pendingRequests: idx.staffRequests.filter((r) => r.status === 'pending').length,
     };
   }),
 
@@ -419,7 +428,8 @@ export const staff = {
       session: session === 'morning' || session === 'afternoon' ? false : 'Choose morning or afternoon.',
       reason: need(d?.reason, 'a short reason'),
     });
-    const clash = inSchool(ctx.db.staffRequests, ctx.school).find((r) => r.teacherId === teacher.id && r.date === d.date && r.session === session && (r.status === 'pending' || r.status === 'approved'));
+    const idx = getIndex(ctx);
+    const clash = idx.staffRequestsForTeacher(teacher.id).find((r) => r.date === d.date && r.session === session && (r.status === 'pending' || r.status === 'approved'));
     if (clash) throw new ApiError('invalid', `There is already a ${clash.status} ${session} half-day request for ${d.date}.`);
     const request: StaffRequest = {
       id: nid(ctx.db, 'srq'), schoolId: ctx.school.id, teacherId: teacher.id, kind: 'half_day', date: d.date,
@@ -429,7 +439,7 @@ export const staff = {
     ctx.db.staffRequests.push(request);
     log(ctx.db, ctx.user, 'school', ctx.school.id, 'Requested half-day leave', `${d.date}, ${session}: ${request.reason}`);
 
-    const adminIds = ctx.db.users.filter((u) => u.schoolId === ctx.school.id && u.active && u.role === 'admin').map((u) => u.id);
+    const adminIds = idx.activeAdminUsers().map((u) => u.id);
     firebaseHooks.push({
       userIds: adminIds,
       title: `Half-day request: ${teacher.name}`,
@@ -442,7 +452,7 @@ export const staff = {
   listStaffRequests: (token: string | null) => read(async () => {
     const ctx = await authorize(token, ['admin', 'teacher'], 'attendance');
     const teacherId = ctx.user.role === 'teacher' ? teacherOf(ctx).id : null;
-    return inSchool(ctx.db.staffRequests, ctx.school)
+    return getIndex(ctx).staffRequests
       .filter((r) => !teacherId || r.teacherId === teacherId)
       .sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending') || b.date.localeCompare(a.date))
       .map((r) => requestView(ctx, r));
@@ -450,7 +460,8 @@ export const staff = {
 
   decideStaffRequest: (token: string | null, id: ID, decision: 'approved' | 'rejected', note = '') => run(async () => {
     const ctx = await authorize(token, ['admin'], 'attendance');
-    const request = inSchool(ctx.db.staffRequests, ctx.school).find((r) => r.id === id);
+    const idx = getIndex(ctx);
+    const request = idx.staffRequests.find((r) => r.id === id);
     if (!request) throw notFound('Request');
     if (request.status !== 'pending') throw new ApiError('invalid', 'This request has already been decided.');
     const teacher = teacherInSchool(ctx, request.teacherId);
@@ -465,7 +476,7 @@ export const staff = {
     log(ctx.db, ctx.user, 'school', ctx.school.id, decision === 'approved' ? 'Approved staff leave' : 'Refused staff leave',
       `${teacher.name}, ${request.date}${request.kind === 'half_day' ? `, ${request.session}` : ''}${request.decisionNote ? ` (${request.decisionNote})` : ''}`);
 
-    const teacherUsers = ctx.db.users.filter((u) => u.schoolId === ctx.school.id && u.active && u.teacherId === teacher.id).map((u) => u.id);
+    const teacherUsers = idx.usersForTeacher(teacher.id).filter((u) => u.active).map((u) => u.id);
     firebaseHooks.push({
       userIds: teacherUsers,
       title: `Half-day request ${decision}`,
@@ -479,7 +490,7 @@ export const staff = {
     const ctx = await authorize(token, ['admin'], 'attendance');
     requireModule(ctx.school, 'face_attendance');
     const changed = sweepFaceJobs(ctx.db, ctx.school.id);
-    const value = inSchool(ctx.db.kioskDevices, ctx.school)
+    const value = getIndex(ctx).kioskDevices
       .slice()
       .sort((a, b) => Number(a.status === 'active' ? 0 : 1) - Number(b.status === 'active' ? 0 : 1) || b.createdAt.localeCompare(a.createdAt))
       .map(deviceView);
@@ -511,7 +522,7 @@ export const staff = {
   rotateKioskDeviceCodes: (token: string | null, id: ID) => run(async () => {
     const ctx = await authorize(token, ['admin'], 'attendance');
     requireModule(ctx.school, 'face_attendance');
-    const device = inSchool(ctx.db.kioskDevices, ctx.school).find((d) => d.id === id);
+    const device = getIndex(ctx).kioskDeviceById(id);
     if (!device) throw notFound('Kiosk');
     if (device.status !== 'active') throw new ApiError('invalid', 'A revoked kiosk cannot be reused. Pair a new kiosk instead.');
     cancelActiveJobs(ctx.db, ctx.school.id, (j) => j.deviceId === device.id, 'The school office reset this kiosk. Start again with a new check.');
@@ -526,7 +537,7 @@ export const staff = {
   revokeKioskDevice: (token: string | null, id: ID) => run(async () => {
     const ctx = await authorize(token, ['admin'], 'attendance');
     requireModule(ctx.school, 'face_attendance');
-    const device = inSchool(ctx.db.kioskDevices, ctx.school).find((d) => d.id === id);
+    const device = getIndex(ctx).kioskDeviceById(id);
     if (!device) throw notFound('Kiosk');
     if (device.status === 'revoked') return deviceView(device);
     cancelActiveJobs(ctx.db, ctx.school.id, (j) => j.deviceId === device.id, 'This kiosk was revoked by the school office. Ask the office to mark attendance manually.');
@@ -574,42 +585,44 @@ export const staff = {
     };
     ctx.db.faceJobs.push(job);
     device.kioskLastSeenAt = now;
-    return jobView(ctx.db, job);
+    return jobView(ctx.db, job, device);
   }),
 
   staffFaceJob: (token: string | null, jobId: ID, kioskKey?: string) => runChanged(async () => {
     const ctx = await authorize(token, ['teacher'], 'attendance');
     requireModule(ctx.school, 'face_attendance');
     const teacher = teacherOf(ctx);
-    const job = inSchool(ctx.db.faceJobs, ctx.school).find((j) => j.id === jobId);
+    const idx = getIndex(ctx);
+    const job = idx.faceJobById(jobId);
     if (!job || job.userId !== ctx.user.id || job.teacherId !== teacher.id) {
       throw new ApiError('invalid', 'This face check was not found for your sign-in. Start again at the kiosk.');
     }
     if (ACTIVE_JOB.has(job.status)) {
-      const device = inSchool(ctx.db.kioskDevices, ctx.school).find((d) => d.id === job.deviceId);
+      const device = idx.kioskDeviceById(job.deviceId);
       if (!device || device.status !== 'active' || !secretMatches(str(kioskKey), device.kioskKeyHash)) {
         throw new ApiError('forbidden', 'This browser is not linked to the school kiosk that started this face check.');
       }
     }
     const changed = sweepFaceJobs(ctx.db, ctx.school.id);
-    return { value: jobView(ctx.db, job), changed };
+    return { value: jobView(ctx.db, job, getIndex(ctx).kioskDeviceById(job.deviceId)), changed };
   }),
 
   staffFaceCancel: (token: string | null, jobId: ID, kioskKey?: string) => run(async () => {
     const ctx = await authorize(token, ['teacher'], 'attendance');
     requireModule(ctx.school, 'face_attendance');
     const teacher = teacherOf(ctx);
-    const job = inSchool(ctx.db.faceJobs, ctx.school).find((j) => j.id === jobId);
+    const idx = getIndex(ctx);
+    const job = idx.faceJobById(jobId);
     if (!job || job.userId !== ctx.user.id || job.teacherId !== teacher.id) {
       throw new ApiError('invalid', 'This face check was not found for your sign-in.');
     }
-    if (!ACTIVE_JOB.has(job.status)) return jobView(ctx.db, job);
-    const device = inSchool(ctx.db.kioskDevices, ctx.school).find((d) => d.id === job.deviceId);
+    if (!ACTIVE_JOB.has(job.status)) return jobView(ctx.db, job, idx.kioskDeviceById(job.deviceId));
+    const device = idx.kioskDeviceById(job.deviceId);
     if (!device || device.status !== 'active' || !secretMatches(str(kioskKey), device.kioskKeyHash)) {
       throw new ApiError('forbidden', 'This browser is not linked to the school kiosk that started this face check.');
     }
     failJob(job, 'Cancelled at the kiosk.', 'cancelled');
-    return jobView(ctx.db, job);
+    return jobView(ctx.db, job, device);
   }),
 
   staffFaceDelete: (token: string | null) => run(async () => {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -91,6 +92,24 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _editServerUrl() async {
+    await showFormDialog(
+      context,
+      title: 'API Server URL',
+      intro: 'For same Wi-Fi testing use your PC IP (e.g. http://10.199.86.227:8787). For production use your HTTPS backend URL.',
+      submitLabel: 'Save URL',
+      initial: {'url': widget.session.api.baseUrl},
+      fields: const [
+        FormFieldSpec(name: 'url', label: 'Backend server URL', requiredField: true, placeholder: 'http://10.199.86.227:8787'),
+      ],
+      onSubmit: (v) async {
+        await widget.session.saveServerUrl((v['url'] ?? '').toString());
+        if (mounted) setState(() {});
+        appToast.success('Server URL updated');
+      },
+    );
+  }
+
   Future<void> _openForgotPassword() async {
     final ctrl = TextEditingController(text: _idCtrl.text.trim());
     await showDialog<void>(
@@ -178,7 +197,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final locked = widget.session.flavor != PortalFlavor.unified;
     final flavorInfo = PortalFlavor.forBackendPortal(_selectedPortal);
     final wide = MediaQuery.sizeOf(context).width >= 880;
-    final showHomeBack = widget.session.flavor == PortalFlavor.family;
+    final showHomeBack = widget.session.flavor == PortalFlavor.family || widget.session.flavor == PortalFlavor.faculty;
 
     final sidePanel = Container(
       decoration: const BoxDecoration(gradient: KakshaColors.heroGradient),
@@ -261,7 +280,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: TextButton.styleFrom(padding: EdgeInsets.zero),
                           onPressed: () => context.go('/'),
                           icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                          label: const Text('Back to Student & Parent Homepage'),
+                          label: Text('Back to ${flavorInfo.shortLabel} Homepage'),
                         ),
                       ),
                     ),
@@ -339,6 +358,20 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: const Text('Forgot your password?'),
                     ),
                   ),
+                  if (!kIsWeb) ...[
+                    const SizedBox(height: 4),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: _busy ? null : _editServerUrl,
+                        icon: const Icon(Icons.dns_outlined, size: 14),
+                        label: Text(
+                          'Server: ${widget.session.api.baseUrl}',
+                          style: const TextStyle(fontSize: 12),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

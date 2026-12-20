@@ -23,6 +23,7 @@ import {
   ACTIVE_JOB, agentJobView, applyFaceJobResult, CAMERA_STATUSES, EXPIRED_MESSAGE, failJob, sweepFaceJobs,
 } from './api.staff';
 import { getDb } from './db';
+import { logEvent, safeError } from './logger';
 import { run, runChanged, str } from './util';
 
 type AgentResultInput = LiveFaceInput & { frames?: unknown };
@@ -147,7 +148,7 @@ export const agent = {
       if (e instanceof ApiError) {
         failJob(job, e.message);
       } else {
-        console.error('[agent] applying face result failed', e);
+        logEvent('error', 'agent_apply_result_failed', { jobId: job.id, schoolId: job.schoolId, error: safeError(e, true) });
         failJob(job, 'The face check could not be completed. Try again or ask the school office to mark attendance manually.');
       }
     }

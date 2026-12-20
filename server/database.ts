@@ -2,13 +2,18 @@
  * PostgreSQL persistence for Kaksha ERP (supports Neon serverless PostgreSQL with SSL/TLS
  * as well as local PostgreSQL clusters).
  *
- * Schema v12 adds `fcm_tokens` for Web & Android push notifications.
+ * Schema v12 adds `fcm_tokens` for Web & Android push notifications; v13 adds persistent
+ * platform broadcasts and subject-wise attendance. Migrations backup to JSON first and can
+ * be rolled back with `npm run db:restore`.
  */
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Database } from './src/domain/types';
+import type { DatabaseChanges, RowUpsert } from './src/server/changeTracker';
 import { createEmptyDatabase, DB_VERSION } from './src/server/seed';
+import { DB_CONNECT_TIMEOUT_MS } from './src/server/timeouts';
 
 type CollectionKey =
   | 'schools' | 'users' | 'years' | 'classes' | 'subjects' | 'teaching' | 'teachers'
@@ -81,7 +86,26 @@ function needsSsl(connectionString: string): boolean {
   if (lower.includes('sslmode=disable')) return false;
   if (lower.includes('sslmode=require') || lower.includes('sslmode=verify')) return true;
   if (lower.includes('neon.tech')) return true;
-  return process.env.PGSSLMODE === 'require';
+  const envMode = (process.env.PGSSLMODE ?? '').trim().toLowerCase();
+  return envMode === 'require' || envMode === 'verify-ca' || envMode === 'verify-full';
+}
+
+/**
+ * Optional custom CA for managed PostgreSQL whose chain is not in Node's trust store.
+ * `DATABASE_SSL_CA` accepts an inline PEM certificate or a file path; the standard
+ * libpq variable `PGSSLROOTCERT` is accepted as a file path as well.
+ */
+function databaseSslCa(): string | undefined {
+  const inline = process.env.DATABASE_SSL_CA?.trim();
+  const certPath = process.env.PGSSLROOTCERT?.trim();
+  const candidate = inline || certPath;
+  if (!candidate) return undefined;
+  const pem = candidate.replace(/\\n/g, '\n');
+  if (pem.includes('-----BEGIN CERTIFICATE-----')) return pem;
+  if (!existsSync(candidate)) {
+    throw new Error('The configured database TLS CA file (DATABASE_SSL_CA / PGSSLROOTCERT) could not be read.');
+  }
+  return readFileSync(candidate, 'utf8');
 }
 
 export function poolConfig(connectionString: string, max = 10): PoolConfig {
@@ -94,49 +118,128 @@ export function poolConfig(connectionString: string, max = 10): PoolConfig {
     url.searchParams.delete('channel_binding');
     cleanUrl = url.toString();
   }
+  const ca = ssl ? databaseSslCa() : undefined;
   return {
     connectionString: cleanUrl,
     max,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 15_000,
-    ...(ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    connectionTimeoutMillis: DB_CONNECT_TIMEOUT_MS,
+    // Always verify the PostgreSQL server certificate and hostname when TLS is enabled.
+    ...(ssl ? { ssl: { rejectUnauthorized: true, ...(ca ? { ca } : {}) } } : {}),
   };
+}
+
+/** True when PostgreSQL reports that the target database itself does not exist yet. */
+export function isMissingDatabaseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === '3D000') return true;
+  return typeof e.message === 'string' && /database\s+"?[^"]+"?\s+does not exist/i.test(e.message);
+}
+
+function isDuplicateDatabaseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === '42P04') return true;
+  return typeof e.message === 'string' && /database\s+"?[^"]+"?\s+already exists/i.test(e.message);
+}
+
+const DATABASE_CREATE_LOCK = 4_213_337;
+const API_INSTANCE_LOCK = 4_213_338;
+
+export interface InstanceLock {
+  release: () => Promise<void>;
+}
+
+/**
+ * Enforces one API process per database. The in-memory working copy, change tracker and
+ * per-process rate limits are only correct with a single writer, so a second replica must
+ * fail fast instead of silently diverging. The lock is session-scoped and released when the
+ * connection/process closes.
+ */
+export async function acquireInstanceLock(pool: Pool, key = API_INSTANCE_LOCK): Promise<InstanceLock> {
+  const client = await pool.connect();
+  let held = false;
+  try {
+    const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS locked', [key]);
+    if (!result.rows[0]?.locked) {
+      throw new Error(
+        'Another Kaksha ERP API instance is already running against this database. '
+        + 'Run exactly one API process per database; see README.md (single-replica deployment).',
+      );
+    }
+    held = true;
+  } finally {
+    if (!held) client.release();
+  }
+  let released = false;
+  return {
+    release: async () => {
+      if (released) return;
+      released = true;
+      try {
+        await client.query('SELECT pg_advisory_unlock($1)', [key]);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+export interface EnsureDatabaseDeps {
+  createPool?: (connectionString: string, max: number) => Pool;
+  log?: (message: string) => void;
 }
 
 /**
  * Verifies the target database is reachable.
  * On Neon PostgreSQL, the database (`neondb`) already exists and roles normally do not have
  * CREATEDB on `/postgres`, so we test the target URL directly first and only attempt creation
- * when PostgreSQL reports 3D000 (database does not exist).
+ * when PostgreSQL reports 3D000 (database does not exist). Creation is serialised with a
+ * session advisory lock so concurrent API/CLI starts cannot race each other.
  */
-export async function ensureDatabase(connectionString: string) {
+export async function ensureDatabase(connectionString: string, deps: EnsureDatabaseDeps = {}) {
   const url = new URL(connectionString);
   const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
   if (!database) throw new Error('DATABASE_URL must include a database name.');
+  const makePool = deps.createPool ?? ((target: string, max: number) => new Pool(poolConfig(target, max)));
+  const log = deps.log ?? ((message: string) => console.log(message));
 
-  const direct = new Pool(poolConfig(connectionString, 1));
+  const direct = makePool(connectionString, 1);
   try {
     await direct.query('SELECT 1');
     return;
   } catch (err) {
-    const pgCode = (err as { code?: string } | null)?.code;
-    if (pgCode !== '3D000') throw err;
+    if (!isMissingDatabaseError(err)) throw err;
   } finally {
     await direct.end().catch(() => undefined);
   }
 
   const maintenance = new URL(connectionString);
   maintenance.pathname = '/postgres';
-  const admin = new Pool(poolConfig(maintenance.toString(), 1));
+  const admin = makePool(maintenance.toString(), 1);
+  let client: PoolClient | null = null;
   try {
-    const found = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [database]);
-    if (!found.rowCount) {
-      const safe = database.replace(/"/g, '""');
-      await admin.query(`CREATE DATABASE "${safe}"`);
-      console.log(`[db] created database ${database}`);
+    client = await admin.connect();
+    await client.query('SELECT pg_advisory_lock($1)', [DATABASE_CREATE_LOCK]);
+    try {
+      const found = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [database]);
+      if (!found.rowCount) {
+        try {
+          const safe = database.replace(/"/g, '""');
+          await client.query(`CREATE DATABASE "${safe}"`);
+          log(`[db] created database ${database}`);
+        } catch (err) {
+          // Another process may have created it after our re-check; that is success.
+          if (!isDuplicateDatabaseError(err)) throw err;
+        }
+      }
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [DATABASE_CREATE_LOCK]).catch(() => undefined);
     }
   } finally {
-    await admin.end();
+    client?.release();
+    await admin.end().catch(() => undefined);
   }
 }
 
@@ -171,10 +274,10 @@ export async function loadDatabase(pool: Pool): Promise<Database | null> {
   return db;
 }
 
-async function insertChunk(
+async function upsertRows(
   client: PoolClient,
   table: string,
-  rows: { id: string; schoolId?: string | null; position: number; data: unknown }[],
+  rows: RowUpsert[],
 ) {
   const size = 100;
   for (let start = 0; start < rows.length; start += size) {
@@ -183,36 +286,128 @@ async function insertChunk(
     const values = chunk.map((r, i) => {
       const base = i * 4;
       params.push(r.id, r.schoolId ?? null, r.position, JSON.stringify(r.data));
-      return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}::jsonb)`;
+      return `($${base + 1}, ${base + 2}, ${base + 3}, ${base + 4}::jsonb)`;
     });
-    await client.query(`INSERT INTO ${table} (id, school_id, position, data) VALUES ${values.join(', ')}`, params);
+    await client.query(
+      `INSERT INTO ${table} (id, school_id, position, data) VALUES ${values.join(', ')}
+       ON CONFLICT (id) DO UPDATE
+       SET school_id = EXCLUDED.school_id, position = EXCLUDED.position, data = EXCLUDED.data`,
+      params,
+    );
   }
 }
 
-/** Replaces the saved state in one transaction. */
+async function upsertSessions(client: PoolClient, rows: { token: string; userId: string; createdAt: string; lastSeenAt: string }[]) {
+  const size = 100;
+  for (let start = 0; start < rows.length; start += size) {
+    const chunk = rows.slice(start, start + size);
+    const params: string[] = [];
+    const values = chunk.map((r, i) => {
+      const base = i * 4;
+      params.push(r.token, r.userId, r.createdAt, r.lastSeenAt);
+      return `($${base + 1}, ${base + 2}, ${base + 3}::timestamptz, ${base + 4}::timestamptz)`;
+    });
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES ${values.join(', ')}
+       ON CONFLICT (token) DO UPDATE
+       SET user_id = EXCLUDED.user_id, created_at = EXCLUDED.created_at, last_seen_at = EXCLUDED.last_seen_at`,
+      params,
+    );
+  }
+}
+
+async function upsertMeta(client: PoolClient, meta: { seq: number | null; version: number | null; support: unknown | null }, monotonicSeq: boolean) {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  let n = 1;
+  if (meta.version !== null) {
+    sets.push(`version = $${n++}`);
+    params.push(meta.version);
+  }
+  if (meta.support !== null) {
+    sets.push(`support = $${n++}::jsonb`);
+    params.push(JSON.stringify(meta.support));
+  }
+  if (meta.seq !== null) {
+    sets.push(monotonicSeq ? `seq = GREATEST(seq, $${n++})` : `seq = $${n++}`);
+    params.push(meta.seq);
+  }
+  if (!sets.length) return;
+  await client.query(
+    `UPDATE app_meta SET ${sets.join(', ')}, updated_at = now() WHERE id = 1`,
+    params,
+  );
+}
+
+/**
+ * Applies a captured row-level change set (runtime writes). Only changed rows are touched;
+ * unrelated tables and rows are not rewritten.
+ */
+export async function applyChanges(pool: Pool, changes: DatabaseChanges) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const { table, key } of COLLECTIONS) {
+      const batch = changes.collections[key];
+      if (!batch) continue;
+      if (batch.deletes.length) {
+        await client.query(`DELETE FROM ${table} WHERE id = ANY($1::text[])`, [batch.deletes]);
+      }
+      if (batch.upserts.length) await upsertRows(client, table, batch.upserts);
+    }
+    if (changes.sessions.deletes.length) {
+      await client.query('DELETE FROM sessions WHERE token = ANY($1::text[])', [changes.sessions.deletes]);
+    }
+    if (changes.sessions.upserts.length) await upsertSessions(client, changes.sessions.upserts);
+    await upsertMeta(client, changes.meta, true);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Syncs a complete database object (startup bootstrap, migration, CLI restore) using
+ * row-level upserts and targeted deletes. Never drops/recreates tables.
+ */
 export async function saveDatabase(pool: Pool, db: Database) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     for (const { table, key } of COLLECTIONS) {
       const list = (db as unknown as Record<string, { id: string; schoolId?: string | null }[]>)[key] ?? [];
-      await client.query(`DELETE FROM ${table}`);
-      await insertChunk(client, table, list.map((data, position) => ({ id: data.id, schoolId: data.schoolId, position, data })));
+      const targetIds = new Set(list.map((r) => r.id));
+      const existing = await client.query<{ id: string }>(`SELECT id FROM ${table}`);
+      const remove = existing.rows.map((r) => r.id).filter((id) => !targetIds.has(id));
+      if (remove.length) {
+        for (let i = 0; i < remove.length; i += 500) {
+          await client.query(`DELETE FROM ${table} WHERE id = ANY($1::text[])`, [remove.slice(i, i + 500)]);
+        }
+      }
+      const rows: RowUpsert[] = list.map((data, position) => ({
+        id: data.id,
+        schoolId: data.schoolId ?? null,
+        position,
+        data,
+      }));
+      if (rows.length) await upsertRows(client, table, rows);
     }
-    await client.query('DELETE FROM sessions');
-    const tokens = Object.entries(db.sessions);
-    if (tokens.length) {
-      const params: string[] = [];
-      const values = tokens.map(([token, session], i) => {
-        const base = i * 4;
-        params.push(token, session.userId, session.createdAt, session.lastSeenAt);
-        return `($${base + 1}, $${base + 2}, $${base + 3}::timestamptz, $${base + 4}::timestamptz)`;
-      });
-      await client.query(
-        `INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES ${values.join(', ')}`,
-        params,
-      );
+
+    const targetTokens = new Set(Object.keys(db.sessions));
+    const existingSessions = await client.query<{ token: string }>('SELECT token FROM sessions');
+    const removeTokens = existingSessions.rows.map((r) => r.token).filter((t) => !targetTokens.has(t));
+    if (removeTokens.length) {
+      await client.query('DELETE FROM sessions WHERE token = ANY($1::text[])', [removeTokens]);
     }
+    if (targetTokens.size) {
+      await upsertSessions(client, Object.entries(db.sessions).map(([token, s]) => ({
+        token, userId: s.userId, createdAt: s.createdAt, lastSeenAt: s.lastSeenAt,
+      })));
+    }
+
     await client.query(
       `INSERT INTO app_meta (id, version, seq, support, updated_at)
        VALUES (1, $1, $2, $3::jsonb, now())
@@ -222,11 +417,29 @@ export async function saveDatabase(pool: Pool, db: Database) {
     );
     await client.query('COMMIT');
   } catch (e) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => undefined);
     throw e;
   } finally {
     client.release();
   }
+}
+
+/** Restores a JSON recovery backup created by backupBeforeMigration (rollback path). */
+export async function restoreDatabaseBackup(pool: Pool, backup: unknown): Promise<Database> {
+  if (!backup || typeof backup !== 'object') throw new Error('Invalid database backup.');
+  const db = backup as Partial<Database>;
+  if (typeof db.version !== 'number' || typeof db.seq !== 'number'
+    || !db.support || typeof db.support !== 'object'
+    || !Array.isArray(db.schools) || !Array.isArray(db.users) || !db.sessions || typeof db.sessions !== 'object') {
+    throw new Error('Backup does not look like a Kaksha ERP database snapshot.');
+  }
+  for (const { key } of COLLECTIONS) {
+    if (!Array.isArray((db as unknown as Record<string, unknown>)[key])) {
+      throw new Error(`Backup is missing collection ${key}.`);
+    }
+  }
+  await saveDatabase(pool, db as Database);
+  return db as Database;
 }
 
 /**
@@ -269,8 +482,7 @@ export function migrate(db: Database): Database {
 }
 
 /** Writes a JSON recovery copy before a migration runs. Returns the file path. */
-export async function backupBeforeMigration(db: Database): Promise<string> {
-  const dir = path.join(process.cwd(), 'backups');
+export async function backupBeforeMigration(db: Database, dir = path.join(process.cwd(), 'backups')): Promise<string> {
   await mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = path.join(dir, `pre-migration-v${db.version}-${stamp}.json`);

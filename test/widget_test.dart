@@ -12,7 +12,7 @@ import 'package:kaksha_erp/data/services/storage_service.dart';
 import 'package:kaksha_erp/ui/core/widgets.dart';
 
 void main() {
-  testWidgets('Non-student portals start on Login; Student/Family app starts on Homepage with legal pages', (WidgetTester tester) async {
+  testWidgets('Admin & Owner start on Login; Faculty & Student portals start on complete Web+Mobile Homepages', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -29,11 +29,11 @@ void main() {
         storage: storage,
       );
       await session.init();
-      await tester.pumpWidget(KakshaApp(key: ValueKey(flavor), session: session));
+      await tester.pumpWidget(KakshaApp(key: ValueKey('${flavor}_${tester.view.physicalSize.width}'), session: session));
       await tester.pumpAndSettle();
     }
 
-    // Super Admin, School Admin, and Faculty start directly on Login
+    // Super Admin and School Admin start directly on Login
     await pumpPortal(PortalFlavor.platform);
     expect(find.text('Platform Owner Controls — Sign in'), findsOneWidget);
     expect(find.text('Forgot your password?'), findsOneWidget);
@@ -47,12 +47,33 @@ void main() {
     await pumpPortal(PortalFlavor.admin);
     expect(find.text('School Administration — Sign in'), findsOneWidget);
 
+    // Faculty starts on complete Faculty Homepage (desktop & mobile size)
     await pumpPortal(PortalFlavor.faculty);
-    expect(find.text('Faculty Portal — Sign in'), findsOneWidget);
+    expect(find.text('FACULTY WORKSPACE · WEB & ANDROID'), findsOneWidget);
+    expect(find.text('Subject Attendance Queue'), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
-    // Student & Parent starts on the public Homepage with Privacy Policy, Terms & Data Deletion
+    await tester.tap(find.text('Faculty Sign in').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Faculty Portal — Sign in'), findsOneWidget);
+    await tester.tap(find.text('Back to Faculty Homepage'));
+    await tester.pumpAndSettle();
+    expect(find.text('FACULTY WORKSPACE · WEB & ANDROID'), findsOneWidget);
+
+    // Test Mobile phone size (390x844) on Faculty & Student homepages for zero RenderFlex overflow
+    tester.view.physicalSize = const Size(390, 844);
+    await pumpPortal(PortalFlavor.faculty);
+    expect(find.text('FACULTY WORKSPACE · WEB & ANDROID'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
     await pumpPortal(PortalFlavor.family);
-    expect(find.text('ONE PORTAL FOR STUDENTS & PARENTS'), findsOneWidget);
+    expect(find.text('STUDENT & PARENT APP · WEB & ANDROID'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Back to desktop size on Student & Parent Homepage + Legal pages
+    tester.view.physicalSize = const Size(1280, 900);
+    await pumpPortal(PortalFlavor.family);
+    expect(find.text('STUDENT & PARENT APP · WEB & ANDROID'), findsOneWidget);
     expect(find.text('Privacy Policy'), findsWidgets);
     expect(find.text('Data Deletion'), findsWidgets);
 

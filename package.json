@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "start": "tsx server/index.ts",
     "test": "vitest run",
-    "build:portals": "node scripts/build_portals.mjs"
+    "build:portals": "node scripts/build_portals.mjs",
+    "db:restore": "tsx server/cli.ts restore-backup"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

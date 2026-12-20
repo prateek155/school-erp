@@ -84,9 +84,18 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return denom > 0 ? dot / denom : -1;
 }
 
+/**
+ * Minimum acceptable SFace cosine similarity. 0.50 keeps unrelated faces out while still
+ * tolerating normal lighting/angle variation; weaker values (0.40 and below) are rejected
+ * even if configured through the environment.
+ */
+export const DEFAULT_FACE_MATCH_THRESHOLD = 0.5;
+
 export const faceMatchThreshold = () => {
-  const n = Number(process.env.FACE_MATCH_THRESHOLD ?? 0.4);
-  return Number.isFinite(n) && n > 0 && n < 1 ? n : 0.4;
+  const raw = process.env.FACE_MATCH_THRESHOLD;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_FACE_MATCH_THRESHOLD;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0.4 && n <= 0.99 ? n : DEFAULT_FACE_MATCH_THRESHOLD;
 };
 
 export interface LiveFaceInput {

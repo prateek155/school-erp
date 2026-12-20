@@ -29,7 +29,7 @@ Then build or test:
 ```bash
 npm run build       # type-check + production build into dist/
 npm start           # serve the API *and* dist/ on port 8787
-npm test            # access-control, staff attendance and face rules
+npm test            # access, staff attendance, persistence, auth/index, security and school logo tests
 ```
 
 Requires Node 18 or newer and PostgreSQL 14+ on the machine (`initdb`, `pg_ctl`, `psql`,
@@ -42,15 +42,18 @@ Configuration lives in `.env` (copied from `.env.example`):
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string. Required. |
+| `DATABASE_SSL_CA` / `PGSSLROOTCERT` | Optional PEM certificate or CA file path for a managed PostgreSQL server whose chain is not in Node's trust store. TLS certificates are always verified. |
 | `API_PORT` | Port for the API server. Default `8787`. |
-| `NODE_ENV=production` | On the cloud VPS: turns on HSTS and the Content-Security-Policy. |
+| `API_REQUEST_TIMEOUT_MS` | Server-side request timeout. Default `20000`; keep the browser client timeout above it. |
+| `NODE_ENV=production` | On the cloud VPS: turns on HSTS and the Content-Security-Policy, and disables loopback-origin CORS exceptions. |
 | `TRUST_PROXY=1` | Set when Caddy/nginx sits in front on the same host. |
-| `ALLOWED_ORIGINS` | Optional comma-separated browser origins allowed to call the API; empty means same-origin only. |
+| `ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API cross-origin. Empty means same-origin only (plus loopback dev servers when not in production). |
 | `DEMO_MODE` / `VITE_DEMO_MODE` | Demo-only services and controls. Leave unset in production. `VITE_DEMO_MODE` is baked in at build time. |
 | `KIOSK_JOB_TTL_SECONDS` | Lifetime of a one-time kiosk face job. Default `90`. |
 | `KIOSK_PAIRING_TTL_MINUTES` | Lifetime of an office-issued agent pairing code. Default `30`. |
 | `KIOSK_OFFLINE_SECONDS` | No-heartbeat window before the kiosk camera is treated as offline. Default `45`. |
-| `FACE_MATCH_THRESHOLD` | SFace cosine threshold for matching the signed-in teacher. Default `0.40`. |
+| `FACE_MATCH_THRESHOLD` | SFace cosine threshold for matching the signed-in teacher. Default `0.50`; values at or below `0.40` are rejected. |
+| `RATE_LIMIT_MAX_KEYS` | Upper bound on per-IP/ID counters kept in memory. Default `50000`; expired counters are swept every minute. |
 
 School camera settings (RTSP URL, pairing code, model folder, state file) live only in
 `face-service/.env` on the school mini PC, never in the cloud ERP's `.env`.
@@ -177,7 +180,7 @@ backup, update and mini-PC setup guide is in [`deploy/README.md`](deploy/README.
 ```
 server/
   index.ts             Express API: POST /api/rpc (browser), /api/agent/* (school camera agent)
-  database.ts          PostgreSQL schema, load/save of the whole state, first-run seeding
+  database.ts          PostgreSQL schema, migrations, row-level persistence, backups and seeding
 scripts/
   pg.mjs               create/start/stop/reset the local PostgreSQL cluster
   dev.mjs              run the API and Vite together
@@ -221,11 +224,18 @@ indexed `school_id` and a `jsonb` document, plus `app_meta` for the schema versi
 `sessions` for sign-ins. Schema v10 added `staff_attendance`, `staff_requests`,
 `face_templates`, `kiosk_devices` and `face_jobs`; schema v11 makes face attendance an
 optional per-school module (`face_attendance`) and keeps it enabled during migration for
-schools that already have a kiosk or face template. An older database gains the empty
-tables in place, keeps every school record, and a JSON snapshot is written to `backups/`
-before the upgrade. Only an empty database is seeded. The API loads that state into memory at startup
-and writes it back in a single transaction after each call, so the service functions,
-authorization and validation are exactly the ones the tests cover.
+schools that already have a kiosk or face template. Schema v12 adds `fcm_tokens` for push
+notifications, and schema v13 adds persistent platform broadcasts and subject-wise attendance.
+An older database gains the empty tables in place, keeps every school record, and a JSON snapshot is written to `backups/`
+before the upgrade. Only an empty database is seeded. The API loads that state into memory at startup.
+Service mutations run under a fair read/write lock; a change tracker records only the rows and
+sessions that actually changed, and PostgreSQL receives row-level upserts/deletes in a
+transaction. Writes for different schools persist concurrently, writes for the same school stay in
+order, and platform/global writes are exclusive; a failed batch is retained and merged into the
+next save. Reads are isolated from in-progress writes and return detached copies. Audit history is
+trimmed to `AUDIT_RETENTION_DAYS` (default 365) and `AUDIT_MAX_ENTRIES` (default 10000). A
+pre-migration JSON snapshot in `backups/` can be restored with
+`npm run db:restore -- backups/<file>.json --yes` (stop the API first).
 
 ### Access control
 
@@ -268,6 +278,20 @@ Changes to account access, student records, guardians' links, fees, exams, setti
 modules, subscriptions and workspace status are written to an audit log, shown under
 "Change history" in the admin portal and in the platform area.
 
+### School logo and report cards
+
+A school logo is optional. The platform owner can attach one while creating a school, or
+add, replace or remove it later under **Platform → school → School details → Edit
+details**. A school administrator can manage the same logo from **School profile**. PNG,
+JPEG and WebP files up to 1 MB are accepted after checking their magic bytes; the browser
+previews the logo and falls back to a neutral school icon when none is set.
+
+The logo is stored as a small data URL on the school's existing JSONB row, so no schema
+migration is needed. Omitting the field on an update keeps the current logo (older clients
+remain compatible), while sending an empty value removes it. Report cards in the admin,
+teacher, student and parent portals show the logo beside the school name; class result
+tables carry the logo once per response while each student's report card uses it.
+
 ## Security
 
 Built in:
@@ -291,7 +315,11 @@ Built in:
    controls when `VITE_DEMO_MODE=1`, and the server blocks them regardless.
 5. **HTTP** — `x-powered-by` off, `nosniff`, frame denial, referrer and permissions policy,
    COOP/CORP. With `NODE_ENV=production` it also sends HSTS and a Content-Security-Policy.
-   `ALLOWED_ORIGINS` optionally restricts which web origins may call the API.
+   Browser origins are checked on every `/api` request: same-origin is always allowed,
+   `ALLOWED_ORIGINS` is the cross-origin allow-list, and in production an unset list means
+   same-origin only. PostgreSQL TLS certificates are verified; use `DATABASE_SSL_CA` or
+   `PGSSLROOTCERT` for a private CA. Request/agent errors are emitted as structured JSON with
+   an `X-Request-Id` (also returned in error bodies) for support without logging secrets.
 6. **Data safety** — an existing database is migrated in place, never reseeded. A JSON
    snapshot is written to `backups/` before every schema upgrade.
 7. **Face attendance** — school-camera only. The office pairs/revokes kiosks; only hashes of
@@ -304,13 +332,18 @@ Built in:
    the camera/agent/MediaPipe is unavailable face check-in pauses without affecting the
    rest of the ERP. The platform owner can switch face attendance off per school; kiosk
    actions, agent calls and face jobs then fail with `module_disabled` while manual staff
-   attendance keeps working.
+   attendance keeps working. The default match threshold is `0.50`, and weaker configured
+   values are ignored. Downloaded model files are pinned by SHA-256 before loading.
 
 Before a real deployment (full steps in [`deploy/README.md`](deploy/README.md)):
 
 - Copy `.env.example` to `.env` on the VPS, set `NODE_ENV=production`, `TRUST_PROXY=1`
   behind Caddy, `ALLOWED_ORIGINS` to your HTTPS address, and **remove**
   `DEMO_MODE`/`VITE_DEMO_MODE` (also do not build with `VITE_DEMO_MODE`).
+- Keep `.env`, `firebase-service-account.json`, `dart_defines.local.json` and
+  `face-service/.env` off version control (`chmod 600`, never in logs or screenshots). If a
+  credential was ever exposed, rotate the database password, Firebase service-account key
+  and any camera password before going live; deleting the file alone is not enough.
 - Serve the app and API over HTTPS from the VPS with Caddy (or nginx). Only ports 80/443
   need to be open; never expose PostgreSQL or the Node port.
 - Install the camera agent on the school mini PC, download the models, configure the RTSP
@@ -321,8 +354,10 @@ Before a real deployment (full steps in [`deploy/README.md`](deploy/README.md)):
 - Take daily PostgreSQL backups (`pg_dump`, off-site copy) as well as the automatic
   pre-migration JSON snapshots, and test a restore.
 - Distribute initial passwords securely; there is no email or SMS delivery.
-- The save path still rewrites every table per call. That is fine for one school; optimise
-  it before heavy concurrent use.
+- The API is a single Node process with an in-memory working copy, change tracker,
+  per-process rate limits and persistence queues. It takes a PostgreSQL advisory lock at
+  startup and refuses to start a second replica against the same database. Run exactly one
+  process (as in `deploy/kaksha-erp.service`) until state/coordination is externalized.
 
 
 ## Known limitations
@@ -341,7 +376,10 @@ Before a real deployment (full steps in [`deploy/README.md`](deploy/README.md)):
 - Demo mode: when `DEMO_MODE=1`, sample accounts share public passwords and every new account
   starts with `123456`. There is no email/SMS delivery of any kind, and every browser shares the
   one PostgreSQL database.
-- The whole state is written to PostgreSQL after each call; this is a demo-scale design.
+- The API is a single-replica, in-memory design: the working copy, change tracker and
+  rate-limit windows live in one Node process (a PostgreSQL advisory lock prevents a second
+  replica against the same database). PostgreSQL receives only changed rows and sessions in
+  transactional batches, but full state is still loaded into memory at startup.
 - Messages and notices stay inside the app; nothing is sent by email or SMS.
 - Fees are recorded by the office. There is no online payment. Parents always see their children's fees; each school decides whether students can also see their own, under *School settings*.
 - "Downloadable school documents" are limited to printable report cards, invoices and receipts.

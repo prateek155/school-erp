@@ -1,9 +1,92 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/csv_util.dart';
 import '../../core/theme.dart';
 import '../../core/toast.dart';
 import '../../data/services/api_client.dart';
+
+const int kSchoolLogoMaxBytes = 1000000;
+const int _kSchoolLogoMaxDataUrlChars = 1400000;
+
+/// Validates and encodes a picked PNG/JPEG/WebP file as a compact data URL.
+String encodeSchoolLogo(Uint8List bytes) {
+  if (bytes.isEmpty) throw const FormatException('The selected logo file is empty.');
+  if (bytes.length > kSchoolLogoMaxBytes) throw const FormatException('Choose a school logo under 1 MB.');
+  String? mime;
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4e &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0d &&
+      bytes[5] == 0x0a &&
+      bytes[6] == 0x1a &&
+      bytes[7] == 0x0a) {
+    mime = 'image/png';
+  } else if (bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) {
+    mime = 'image/jpeg';
+  } else if (bytes.length >= 12 &&
+      String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+      String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP') {
+    mime = 'image/webp';
+  }
+  if (mime == null) throw const FormatException('Choose a PNG, JPEG or WebP logo image.');
+  return 'data:$mime;base64,${base64Encode(bytes)}';
+}
+
+Uint8List? decodeSchoolLogo(String? value) {
+  final raw = (value ?? '').trim();
+  if (raw.isEmpty || raw.length > _kSchoolLogoMaxDataUrlChars) return null;
+  final marker = raw.indexOf(';base64,');
+  if (!raw.startsWith('data:image/') || marker < 0) return null;
+  final mime = raw.substring('data:image/'.length, marker);
+  if (mime != 'png' && mime != 'jpeg' && mime != 'webp') return null;
+  try {
+    final bytes = base64Decode(raw.substring(marker + ';base64,'.length));
+    if (bytes.isEmpty || bytes.length > kSchoolLogoMaxBytes) return null;
+    return bytes;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Renders a school logo data URL with a neutral fallback when none is set yet.
+class SchoolLogo extends StatelessWidget {
+  const SchoolLogo({super.key, this.logo, this.size = 48, this.borderRadius = 8});
+
+  final String? logo;
+  final double size;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = decodeSchoolLogo(logo);
+    final fallback = Icon(Icons.school_outlined, size: size * 0.52, color: KakshaColors.muted);
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(4),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: KakshaColors.rule),
+        borderRadius: BorderRadius.circular(borderRadius),
+      ),
+      child: bytes == null
+          ? fallback
+          : Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              semanticLabel: 'School logo',
+              errorBuilder: (_, _, _) => fallback,
+            ),
+    );
+  }
+}
 
 class CompactSelect extends StatelessWidget {
   const CompactSelect({
@@ -674,7 +757,7 @@ class ResponsiveTable<T> extends StatelessWidget {
   }
 }
 
-enum FieldType { text, email, phone, date, number, time, password, select, textarea, checkbox, multiCheck }
+enum FieldType { text, email, phone, date, number, time, password, select, textarea, checkbox, multiCheck, image }
 
 class FieldOption {
   const FieldOption({required this.value, required this.label});
@@ -765,7 +848,10 @@ Future<void> showFormDialog(
   final values = Map<String, dynamic>.from(initial);
   final controllers = <String, TextEditingController>{};
   for (final f in fields) {
-    if (f.type != FieldType.checkbox && f.type != FieldType.multiCheck && f.type != FieldType.select) {
+    if (f.type != FieldType.checkbox &&
+        f.type != FieldType.multiCheck &&
+        f.type != FieldType.select &&
+        f.type != FieldType.image) {
       controllers[f.name] = TextEditingController(text: (values[f.name] ?? '').toString());
     }
   }
@@ -784,13 +870,16 @@ Future<void> showFormDialog(
           Future<void> submit() async {
             final errs = <String, String>{};
             for (final f in visible) {
-              if (f.type != FieldType.checkbox && f.type != FieldType.multiCheck && f.type != FieldType.select) {
+              if (f.type != FieldType.checkbox &&
+                  f.type != FieldType.multiCheck &&
+                  f.type != FieldType.select &&
+                  f.type != FieldType.image) {
                 values[f.name] = controllers[f.name]?.text ?? '';
               }
               final v = values[f.name];
               final isEmpty = v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
               if (f.requiredField && isEmpty) {
-                errs[f.name] = (f.type == FieldType.select || f.type == FieldType.multiCheck)
+                errs[f.name] = (f.type == FieldType.select || f.type == FieldType.multiCheck || f.type == FieldType.image)
                     ? 'Choose ${f.label.toLowerCase()}.'
                     : 'Enter ${f.label.toLowerCase()}.';
               }
@@ -967,6 +1056,65 @@ Widget _buildField(
       ),
       items: items,
       onChanged: (v) => onChanged(v ?? ''),
+    );
+  }
+
+  if (f.type == FieldType.image) {
+    final current = (values[f.name] as String?) ?? '';
+    final helpText = error ?? f.hint;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          f.requiredField ? f.label : '${f.label} (optional)',
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            SchoolLogo(logo: current, size: 64),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final picked = await FilePicker.pickFile(type: FileType.image);
+                        if (picked == null) return;
+                        final bytes = await picked.readAsBytes();
+                        if (!ctx.mounted) return;
+                        onChanged(encodeSchoolLogo(bytes));
+                      } on FormatException catch (e) {
+                        appToast.error(e.message.toString());
+                      } catch (e) {
+                        appToast.error(e.toString());
+                      }
+                    },
+                    icon: const Icon(Icons.image_outlined, size: 16),
+                    label: Text(current.isEmpty ? 'Choose logo' : 'Change logo'),
+                  ),
+                  if (current.isNotEmpty)
+                    TextButton(
+                      onPressed: () => onChanged(''),
+                      child: const Text('Remove logo'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (helpText != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              helpText,
+              style: TextStyle(fontSize: 12, color: error != null ? KakshaColors.bad : KakshaColors.muted),
+            ),
+          ),
+      ],
     );
   }
 

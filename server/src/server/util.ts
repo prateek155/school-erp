@@ -2,47 +2,80 @@ import { DEMO_LATENCY_MS } from '../config';
 import type { AttendanceMark, ClassRoom, Database, ID, Invoice, School, User } from '../domain/types';
 import { nowISO, todayISO } from '../lib/dates';
 import { ApiError } from './authz';
-import { save } from './db';
+import { dbLock, pendingChangeCount, save } from './db';
+import { cloneValue } from './changeTracker';
 
-let mutationQueue: Promise<void> = Promise.resolve();
-
-function withMutationLock<T>(work: () => Promise<T>): Promise<T> {
-  const next = mutationQueue.then(work, work);
-  mutationQueue = next.then(() => undefined, () => undefined);
-  return next;
-}
-
-/** Runs a mutating service function sequentially and persists the updated state to PostgreSQL. */
-export const run = <T>(fn: () => T | Promise<T>): Promise<T> =>
-  withMutationLock(async () => {
+/**
+ * Runs a mutating service function exclusively against the in-memory database, captures
+ * its row-level changes, and persists them without holding the in-memory lock while SQL runs.
+ */
+export const run = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+  const release = await dbLock.acquireWrite();
+  let cloned: T;
+  let pending: Promise<void> = Promise.resolve();
+  try {
     if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
     const out = await fn();
-    await save();
-    return out === undefined ? out : structuredClone(out);
-  });
+    cloned = (out === undefined ? out : cloneValue(out)) as T;
+    pending = save();
+  } finally {
+    release();
+  }
+  await pending;
+  return cloned;
+};
 
-/** Runs a read-only service function concurrently without waiting for writes or rewriting PostgreSQL. */
-export const read = <T>(fn: () => T | Promise<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    const go = async () => {
-      try {
-        const out = await fn();
-        resolve(out === undefined ? out : structuredClone(out));
-      } catch (e) { reject(e); }
-    };
-    if (DEMO_LATENCY_MS) setTimeout(() => { void go(); }, DEMO_LATENCY_MS); else void go();
-  });
+/** Runs a read-only service function concurrently with other reads and consistently vs writes. */
+export const read = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+  const release = await dbLock.acquireRead();
+  let out: T;
+  let failed = false;
+  let failure: unknown;
+  try {
+    if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
+    const result = await fn();
+    out = (result === undefined ? result : cloneValue(result)) as T;
+  } catch (e) {
+    failed = true;
+    failure = e;
+  } finally {
+    release();
+  }
+  // Session expiry cleanup / periodic heartbeat touches happen while authenticating a read.
+  // They are normally rare; flush them under the write lock so the database never drifts
+  // from memory merely because a session was refreshed on a read-only endpoint.
+  if (pendingChangeCount() > 0) {
+    const flushRelease = await dbLock.acquireWrite();
+    try {
+      await save();
+    } catch (e) {
+      if (!failed) { failed = true; failure = e; }
+    } finally {
+      flushRelease();
+    }
+  }
+  if (failed) throw failure;
+  return out!;
+};
 
 export const runAsync = run;
 
-/** Saves only when the function reports a change, serialized cleanly under mutation lock. */
-export const runChanged = <T>(fn: () => { value: T; changed: boolean } | Promise<{ value: T; changed: boolean }>): Promise<T> =>
-  withMutationLock(async () => {
+/** Saves only when the function reports a change, serialized under the write lock. */
+export const runChanged = async <T>(fn: () => { value: T; changed: boolean } | Promise<{ value: T; changed: boolean }>): Promise<T> => {
+  const release = await dbLock.acquireWrite();
+  let cloned: T;
+  let pending: Promise<void> = Promise.resolve();
+  try {
     if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
     const { value, changed } = await fn();
-    if (changed) await save();
-    return value === undefined ? value : structuredClone(value);
-  });
+    cloned = (value === undefined ? value : cloneValue(value)) as T;
+    if (changed) pending = save();
+  } finally {
+    release();
+  }
+  await pending;
+  return cloned;
+};
 
 export const nid = (db: Database, prefix: string): ID => `${prefix}_${db.seq++}`;
 
@@ -60,8 +93,30 @@ export const emailRule = (v: unknown, required = false): Rule => {
 };
 export const str = (v: unknown) => String(v ?? '').trim();
 
+const positiveNumber = (value: string | undefined, fallback: number) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+export const auditRetentionDays = () => positiveNumber(process.env.AUDIT_RETENTION_DAYS, 365);
+export const auditMaxEntries = () => Math.floor(positiveNumber(process.env.AUDIT_MAX_ENTRIES, 10_000));
+
+/** Drops audit entries older than the retention window and caps the total audit table size. */
+export function trimAudit(db: Database): number {
+  const list = db.audit;
+  if (!list.length) return 0;
+  const max = auditMaxEntries();
+  const cutoff = new Date(Date.now() - auditRetentionDays() * 24 * 60 * 60 * 1000).toISOString();
+  let drop = 0;
+  while (drop < list.length && typeof list[drop].at === 'string' && list[drop].at < cutoff) drop += 1;
+  if (list.length - drop > max) drop = list.length - max;
+  if (drop > 0) list.splice(0, drop);
+  return drop;
+}
+
 export function log(db: Database, user: User, scope: 'platform' | 'school', schoolId: ID | null, action: string, detail: string) {
   db.audit.push({ id: nid(db, 'aud'), scope, schoolId, at: nowISO(), actor: user.name, actorRole: user.role, action, detail });
+  trimAudit(db);
 }
 
 export const label = (c?: ClassRoom | null) => (c ? `${c.grade}-${c.section}` : '—');

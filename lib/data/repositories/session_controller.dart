@@ -70,6 +70,12 @@ class SessionController extends ChangeNotifier {
       };
 
   Future<void> init() async {
+    if (!kIsWeb) {
+      final savedUrl = await storage.readServerUrl();
+      if (savedUrl != null && savedUrl.isNotEmpty) {
+        api.setBaseUrl(savedUrl);
+      }
+    }
     _kioskKey = await storage.readKioskKey();
     if (auth.firebaseEnabled) {
       final idToken = await auth.currentIdToken();
@@ -182,6 +188,13 @@ class SessionController extends ChangeNotifier {
   Future<void> saveKioskKey(String key) async {
     await storage.saveKioskKey(key);
     _kioskKey = key.trim();
+    notifyListeners();
+  }
+
+  Future<void> saveServerUrl(String url) async {
+    final clean = url.trim().replaceAll(RegExp(r'/+$'), '');
+    await storage.saveServerUrl(clean);
+    api.setBaseUrl(clean.isEmpty ? api.baseUrl : clean);
     notifyListeners();
   }
 

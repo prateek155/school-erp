@@ -3,11 +3,18 @@ node_modules
 dist
 shots
 .env
+.env.*
+!.env.example
 dart_defines.local.json
 .pgdata
 .pgdata.log
 backups
 firebase-service-account.json
+*service-account*.json
+*.pem
+*.key
+*.p8
+*.p12
 android/app/google-services.json
 
 # Python face-service

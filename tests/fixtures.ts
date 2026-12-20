@@ -2,11 +2,18 @@
  * Isolated multi-tenant test fixtures used ONLY by automated tests under `tests/`.
  * Production runtime starts from `createEmptyDatabase()` in `server/src/server/seed.ts`.
  */
+import { randomBytes, scryptSync } from 'node:crypto';
 import { loginIdFor, loginIdForNumber, portalOfRole, schoolDomain } from '../server/src/domain/accounts';
 import type { Database, ModuleKey, Role, School, StaffAttendanceStatus, User } from '../server/src/domain/types';
 import { addDays, todayISO, weekday } from '../server/src/lib/dates';
-import { hashPassword } from '../server/src/server/passwords';
 import { DB_VERSION, defaultSettings } from '../server/src/server/seed';
+
+// Test fixtures are built synchronously; production hashing uses async scrypt in passwords.ts.
+function hashFixturePassword(password: string, salt = randomBytes(16).toString('hex')): string {
+  const N = 16384, r = 8, p = 1;
+  const key = scryptSync(password, salt, 32, { N, r, p });
+  return `scrypt$${N}$${r}$${p}$${salt}$${key.toString('hex')}`;
+}
 
 const TEST_PASSWORDS: Record<string, string> = {
   platform: 'TestOwner@2026',
@@ -84,7 +91,7 @@ export function createTestDb(): Database {
     const pw = testPasswordFor(fields.role);
     let hash = hashes.get(pw);
     if (!hash) {
-      hash = hashPassword(pw);
+      hash = hashFixturePassword(pw);
       hashes.set(pw, hash);
     }
     const school = fields.schoolId ? db.schools.find((s) => s.id === fields.schoolId) : undefined;

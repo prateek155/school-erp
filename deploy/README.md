@@ -82,7 +82,28 @@ ALLOWED_ORIGINS=https://erp.yourschool.example
 
 Do **not** set `DEMO_MODE` or `VITE_DEMO_MODE`. Keep the kiosk defaults unless you have a
 reason to change them (`KIOSK_JOB_TTL_SECONDS=90`, `KIOSK_PAIRING_TTL_MINUTES=30`,
-`KIOSK_OFFLINE_SECONDS=45`, `FACE_MATCH_THRESHOLD=0.40`).
+`KIOSK_OFFLINE_SECONDS=45`, `FACE_MATCH_THRESHOLD=0.50`). Values at or below `0.40` are
+ignored. Leave `API_REQUEST_TIMEOUT_MS` at its `20000` default (below the browser client's
+25-second timeout, above the 15-second database connect timeout).
+
+TLS to PostgreSQL is always certificate-verified. A managed database with a private CA can
+point `DATABASE_SSL_CA` (or `PGSSLROOTCERT`) at its CA certificate file. `ALLOWED_ORIGINS`
+is an explicit cross-origin allow-list; when it is empty, production only accepts
+same-origin browser requests.
+
+### Secret handling and rotation
+
+`.env`, `firebase-service-account.json`, `dart_defines.local.json`,
+`face-service/.env`, and backups are ignored by git. Keep them mode `600`, owned by the
+service user, and out of screenshots, tickets, and chat. If any of these values were ever
+committed, logged, or shared:
+
+1. Rotate the PostgreSQL role password (or Neon credential), then update `DATABASE_URL`.
+2. Revoke the old Firebase service-account key in Google Cloud IAM and download a new one
+   (or store it in a secret manager and pass `FIREBASE_SERVICE_ACCOUNT_JSON` at runtime).
+3. Change the school camera/RTSP password and re-pair the agent with new setup codes.
+4. Remove the old value from `.env`, restart the service, and confirm old sessions/keys no
+   longer work. Removing the file alone does not revoke an exposed secret.
 
 Install, build the web app and install the service:
 
@@ -146,7 +167,18 @@ sudo -u kaksha bash /opt/kaksha-erp/deploy/backup.sh     # test it now
 ```
 
 Dumps go to `/opt/kaksha-erp/backups/postgres/` and are kept for 14 days. The app also
-writes a JSON snapshot to `/opt/kaksha-erp/backups/` before every schema migration.
+writes a JSON snapshot to `/opt/kaksha-erp/backups/` before every schema migration. To roll
+back to one of those snapshots instead of a full dump, stop the app and run:
+
+```bash
+sudo systemctl stop kaksha-erp
+sudo -u kaksha bash -c 'cd /opt/kaksha-erp && set -a && . ./.env && set +a && npm run db:restore -- backups/pre-migration-v10-YYYY-MM-DDTHH-MM-SS-sssZ.json --yes'
+sudo systemctl start kaksha-erp
+curl -fsS https://erp.yourschool.example/api/health
+```
+
+The restore validates the snapshot, then replaces rows table-by-table in one transaction
+without dropping tables. Without `--yes` it asks you to type `RESTORE`.
 
 Restore as the `kaksha` user (the dump file is readable only by that user) while the app
 is stopped. This rolls data back to the moment of the dump:
@@ -188,6 +220,10 @@ What happens on restart:
   Schools that already have a kiosk or face template keep face attendance enabled during
   the migration; other schools have it off until the platform owner enables it under
   **Platform → school → Modules**.
+- Optional school logos are stored as PNG/JPEG/WebP data URLs (max 1 MB) inside each
+  school's existing JSONB document. No schema migration is required: existing schools show
+  the default icon until a logo is uploaded, and rolling back to an earlier app version
+  leaves stored logos untouched.
 - Sessions are stored in PostgreSQL, so signed-in users stay signed in. The restart causes
   a few seconds of interruption; avoid peak attendance time.
 - Kiosk browser links and paired agents keep working because their hashed credentials are
@@ -328,14 +364,26 @@ use [`kaksha-agent.service`](kaksha-agent.service).
 | Face checks fail as "not live" | Teacher must face the camera with good light, blink once and turn in the shown direction within the countdown. A camera aimed too far away or at a steep angle will not see eye/head landmarks. |
 | Browser shows "not linked to active kiosk" | Open the latest kiosk link from the office on that browser, or issue new setup codes. |
 | Agent logs `[auth] ... not paired or revoked` | The kiosk was revoked or reset. The office must issue new setup codes; update `KIOSK_PAIRING_CODE` and restart the agent. |
-| `API` will not start after update | `journalctl -u kaksha-erp -n 100`. A database newer than the code needs the matching app version; an old schema migrates automatically. |
+| `API` will not start after update | `journalctl -u kaksha-erp -n 100`. A database newer than the code needs the matching app version; an old schema migrates automatically. For a TLS chain error, set `DATABASE_SSL_CA`/`PGSSLROOTCERT` to the provider's CA certificate rather than disabling verification. |
 
 ## 8. Operating notes
 
-- The app writes the whole state to PostgreSQL after each call. That is comfortably enough
-  for one school's trial volume, but try to avoid bulk imports during peak arrival time.
+- Persistence sends only the rows and sessions that changed, in one transaction per batch.
+  Writes for different schools persist concurrently while the same school's writes stay in
+  capture order; platform/global writes are exclusive, and a failed batch is retained and
+  merged into the next save. Avoid bulk imports during peak arrival time.
 - Health endpoint: `/api/health` (checks PostgreSQL). Service logs: `journalctl -u kaksha-erp -f`.
-- Node/Express rate limits are per client IP. `TRUST_PROXY=1` behind Caddy makes them use
-  the real browser/school IP rather than the proxy's.
-- Keep one HTTPS origin for the web app and API (`ALLOWED_ORIGINS` matches it). No school
+- Node/Express rate limits are per client IP and per process. The API takes a PostgreSQL
+  advisory lock at startup, so a second replica against the same database fails fast rather
+  than diverging; do not put two API processes behind a load balancer. `TRUST_PROXY=1`
+  behind Caddy makes the limits use the real browser/school IP rather than the proxy's.
+  In-memory counter maps are bounded (`RATE_LIMIT_MAX_KEYS`, default 50,000) and swept
+  every minute.
+- Keep one HTTPS origin for the web app and API (`ALLOWED_ORIGINS` matches it). An empty
+  `ALLOWED_ORIGINS` in production is same-origin only, not "allow all". No school
   router port-forwarding is needed for the ERP or the camera.
+- Logs are structured JSON lines (`journalctl -u kaksha-erp -o cat`); keep the
+  `X-Request-Id` from an error message when asking for support. The request ID is safe to
+  share, while `.env` values and service-account JSON are not.
+- Timeout order: database connect 15 s → API request 20 s (`API_REQUEST_TIMEOUT_MS`) →
+  browser client 25 s. Keep the browser timeout above the API timeout.

@@ -34,6 +34,8 @@ export interface School {
   phone: string; email: string; principal: string;
   /** Domain used in teachers' and students' sign-in IDs, e.g. greenfield.example. */
   domain?: string;
+  /** Optional school logo stored as a small PNG/JPEG/WebP data URL. */
+  logo?: string;
   status: 'active' | 'suspended';
   modules: ModuleKey[];
   subscription: Subscription;

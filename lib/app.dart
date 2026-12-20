@@ -129,14 +129,15 @@ GoRouter _buildRouter(SessionController session) {
   }
 
   return GoRouter(
-    initialLocation: session.flavor == PortalFlavor.family ? '/' : '/login',
+    initialLocation: (session.flavor == PortalFlavor.family || session.flavor == PortalFlavor.faculty) ? '/' : '/login',
     refreshListenable: session,
     redirect: (context, state) {
       if (!session.ready) return null;
       final loc = state.matchedLocation;
 
       if (!session.isSignedIn) {
-        if (loc == '/' && session.flavor != PortalFlavor.family) return '/login';
+        final hasPublicHome = session.flavor == PortalFlavor.family || session.flavor == PortalFlavor.faculty;
+        if (loc == '/' && !hasPublicHome) return '/login';
         if (loc == '/' ||
             loc == '/login' ||
             loc == '/kiosk' ||
@@ -145,7 +146,7 @@ GoRouter _buildRouter(SessionController session) {
             loc == '/data-deletion') {
           return null;
         }
-        return session.flavor == PortalFlavor.family ? '/' : '/login';
+        return hasPublicHome ? '/' : '/login';
       }
 
       final role = session.me!.user.role;
@@ -162,7 +163,12 @@ GoRouter _buildRouter(SessionController session) {
       return null;
     },
     routes: [
-      GoRoute(path: '/', builder: (context, state) => FamilyHomeScreen(session: session)),
+      GoRoute(
+        path: '/',
+        builder: (context, state) => session.flavor == PortalFlavor.faculty
+            ? FacultyHomeScreen(session: session)
+            : FamilyHomeScreen(session: session),
+      ),
       GoRoute(path: '/login', builder: (context, state) => LoginScreen(session: session)),
       GoRoute(path: '/privacy-policy', builder: (context, state) => LegalPageScreen(session: session, kind: 'privacy')),
       GoRoute(path: '/terms', builder: (context, state) => LegalPageScreen(session: session, kind: 'terms')),

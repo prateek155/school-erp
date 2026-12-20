@@ -7,14 +7,21 @@
  *   and /api/agent/* (for the school-side CCTV camera agent).
  */
 import 'dotenv/config';
+import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { loginIdFor } from './src/domain/accounts';
-import { ApiError } from './src/server/authz';
 import { agent } from './src/server/api.agent';
 import { api as localApi } from './src/server/api.local';
-import { hydrateDb, setPersistence } from './src/server/db';
+import { ApiError } from './src/server/authz';
+import { getDb, hydrateDb, save, setPersistence } from './src/server/db';
+import {
+  isOriginAllowed, normalizeOrigin, parseAllowedOrigins, requestIdFromHeader, requestOrigin,
+} from './src/server/httpSecurity';
+import { logEvent, safeError } from './src/server/logger';
 import { hashPassword } from './src/server/passwords';
-import { bootstrap, createPool, ensureDatabase, saveDatabase } from './database';
+import { WindowLimiter } from './src/server/rateLimit';
+import { DEFAULT_API_REQUEST_TIMEOUT_MS } from './src/server/timeouts';
+import { applyChanges, acquireInstanceLock, bootstrap, createPool, ensureDatabase } from './database';
 import { initFirebaseAdmin, isFirebaseReady, syncFirebaseUser } from './firebase';
 
 const databaseUrl = process.env.DATABASE_URL ?? 'postgresql://postgres@127.0.0.1:5433/kaksha_erp';
@@ -26,7 +33,10 @@ const positive = (value: string | undefined, fallback: number) => {
 };
 
 const TRUST_PROXY = Number(process.env.TRUST_PROXY ?? 0);
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const ALLOW_LOOPBACK_ORIGINS = process.env.NODE_ENV !== 'production';
+const ORIGIN_POLICY = { allowedOrigins: ALLOWED_ORIGINS, allowLoopbackDev: ALLOW_LOOPBACK_ORIGINS };
+const API_REQUEST_TIMEOUT_MS = positive(process.env.API_REQUEST_TIMEOUT_MS, DEFAULT_API_REQUEST_TIMEOUT_MS);
 
 const RPC_PER_MINUTE = positive(process.env.RPC_PER_MINUTE, 600);
 const LOGIN_MAX_FAILURES = positive(process.env.LOGIN_MAX_FAILURES, 5);
@@ -36,82 +46,64 @@ const HELP_PER_MINUTE = positive(process.env.HELP_PER_MINUTE, 60);
 const AGENT_PER_MINUTE = positive(process.env.AGENT_PER_MINUTE, 600);
 const AGENT_PAIR_PER_MINUTE = positive(process.env.AGENT_PAIR_PER_MINUTE, 20);
 
-interface Bucket { count: number; resetAt: number; blockedUntil: number }
-const buckets = new Map<string, Bucket>();
+const RATE_LIMIT_MAX_KEYS = Math.floor(positive(process.env.RATE_LIMIT_MAX_KEYS, 50_000));
+const requestLimiter = new WindowLimiter(RATE_LIMIT_MAX_KEYS);
+const loginFailureLimiter = new WindowLimiter(RATE_LIMIT_MAX_KEYS);
+const ipFailureLimiter = new WindowLimiter(RATE_LIMIT_MAX_KEYS);
 
-function withinLimit(key: string, limit: number, windowMs: number): boolean {
-  const now = Date.now();
-  const bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs, blockedUntil: 0 });
-    return true;
-  }
-  if (bucket.count >= limit) return false;
-  bucket.count += 1;
-  return true;
-}
-
-const loginFailures = new Map<string, Bucket>();
-const ipFailures = new Map<string, Bucket>();
-
-function bumpFailures(map: Map<string, Bucket>, key: string, max: number) {
-  const now = Date.now();
-  const bucket = map.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    map.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS, blockedUntil: 0 });
-    return;
-  }
-  bucket.count += 1;
-  if (bucket.count >= max) bucket.blockedUntil = now + LOGIN_WINDOW_MS;
-}
+const withinLimit = (key: string, limit: number, windowMs: number): boolean =>
+  requestLimiter.allow(key, limit, windowMs);
 
 function blockUntil(ip: string, loginId: string): number {
-  const now = Date.now();
-  const forId = loginFailures.get(`${ip}|${loginId}`);
-  const forIp = ipFailures.get(ip);
-  return Math.max(forId && forId.blockedUntil > now ? forId.blockedUntil : 0, forIp && forIp.blockedUntil > now ? forIp.blockedUntil : 0);
+  return Math.max(
+    loginFailureLimiter.blockedUntil(`${ip}|${loginId}`),
+    ipFailureLimiter.blockedUntil(ip),
+  );
 }
 
 function recordFailure(ip: string, loginId: string) {
-  bumpFailures(loginFailures, `${ip}|${loginId}`, LOGIN_MAX_FAILURES);
-  bumpFailures(ipFailures, ip, LOGIN_MAX_IP_FAILURES);
+  loginFailureLimiter.fail(`${ip}|${loginId}`, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+  ipFailureLimiter.fail(ip, LOGIN_MAX_IP_FAILURES, LOGIN_WINDOW_MS);
 }
 
 function clearFailures(ip: string, loginId: string) {
-  loginFailures.delete(`${ip}|${loginId}`);
-  ipFailures.delete(ip);
+  loginFailureLimiter.clear(`${ip}|${loginId}`);
+  ipFailureLimiter.clear(ip);
 }
 
 const sweeper = setInterval(() => {
-  const now = Date.now();
-  for (const [key, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(key);
-  for (const map of [loginFailures, ipFailures]) {
-    for (const [key, bucket] of map) if (bucket.resetAt <= now && bucket.blockedUntil <= now) map.delete(key);
-  }
+  requestLimiter.sweep();
+  loginFailureLimiter.sweep();
+  ipFailureLimiter.sweep();
 }, 60_000);
 sweeper.unref();
 
-function errorPayload(e: unknown) {
-  if (e instanceof ApiError) {
-    return { ok: false, error: { code: e.code, message: e.message, fields: e.fields } };
-  }
-  console.error('[api] unexpected error', e);
-  return { ok: false, error: { code: 'invalid', message: 'The server could not complete the request.' } };
-}
+interface RequestWithId extends Request { requestId?: string }
 
-function isOriginAllowed(origin: string | undefined): boolean {
-  if (!origin) return true;
-  if (ALLOWED_ORIGINS.length) return ALLOWED_ORIGINS.includes(origin);
-  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+const requestIdOf = (req: Request | Response): string => {
+  const stored = (req as RequestWithId).requestId;
+  if (stored) return stored;
+  const header = (req as Response).getHeader?.('X-Request-Id');
+  return typeof header === 'string' ? header : '';
+};
+
+function errorPayload(e: unknown, requestId?: string, context: Record<string, unknown> = {}) {
+  const idField = requestId ? { requestId } : {};
+  if (e instanceof ApiError) {
+    return { ok: false, error: { code: e.code, message: e.message, fields: e.fields, ...idField } };
+  }
+  logEvent('error', 'api_unexpected_error', { requestId, ...context, error: safeError(e, true) });
+  return { ok: false, error: { code: 'invalid', message: 'The server could not complete the request.', ...idField } };
 }
 
 async function main() {
   console.log(`[db] connecting to ${databaseUrl.replace(/:\/\/[^@]*@/, '://***@')}`);
   await ensureDatabase(databaseUrl);
   const pool = createPool(databaseUrl);
+  const instanceLock = await acquireInstanceLock(pool);
   const state = await bootstrap(pool);
   hydrateDb(state);
-  setPersistence((next) => saveDatabase(pool, next));
+  setPersistence((changes) => applyChanges(pool, changes));
   console.log(`[db] ready (${state.schools.length} schools, ${state.users.length} accounts)`);
 
   initFirebaseAdmin();
@@ -121,7 +113,8 @@ async function main() {
     const bootPassword = process.env.SUPER_ADMIN_PASSWORD ?? '';
     const bootName = process.env.SUPER_ADMIN_NAME?.trim() || 'Platform Owner';
     if (bootEmail && bootPassword.length >= 6) {
-      const id = `usr_${state.seq++}`;
+      const db = getDb();
+      const id = `usr_${db.seq++}`;
       const user = {
         id,
         schoolId: null,
@@ -130,12 +123,12 @@ async function main() {
         email: bootEmail,
         active: true,
         loginId: loginIdFor(id, 'platform'),
-        passwordHash: hashPassword(bootPassword),
+        passwordHash: await hashPassword(bootPassword),
         mustChangePassword: false,
       };
-      state.users.push(user);
+      db.users.push(user);
       await syncFirebaseUser(user, bootPassword);
-      await saveDatabase(pool, state);
+      await save();
       console.log(`[setup] provisioned initial Super Admin: ${user.loginId} (${user.email})`);
     } else {
       console.log('[setup] no Super Admin exists yet. Run: npm run setup:superadmin');
@@ -145,6 +138,12 @@ async function main() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', TRUST_PROXY);
+  app.use((req, res, next) => {
+    const id = requestIdFromHeader(req.get('x-request-id'), () => randomUUID());
+    (req as RequestWithId).requestId = id;
+    res.setHeader('X-Request-Id', id);
+    next();
+  });
   app.use(express.json({ limit: '10mb' }));
 
   // ── Security & CORS headers (supports the 4 separate Flutter Web portal domains) ──
@@ -158,15 +157,23 @@ async function main() {
     }
 
     const origin = req.get('origin');
-    if (origin && isOriginAllowed(origin)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
+    const reqOrigin = requestOrigin(req.protocol, req.get('host'));
+    const allowed = isOriginAllowed(origin, reqOrigin, ORIGIN_POLICY);
+    if (origin && allowed) {
+      res.setHeader('Access-Control-Allow-Origin', normalizeOrigin(origin) ?? origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Request-Id');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id');
+    } else if (origin) {
+      res.setHeader('Vary', 'Origin');
     }
     if (req.method === 'OPTIONS') {
-      if (origin && !isOriginAllowed(origin)) {
-        res.status(403).json({ ok: false, error: { code: 'forbidden', message: 'This origin is not allowed to call the API.' } });
+      if (!allowed) {
+        res.status(403).json({
+          ok: false,
+          error: { code: 'forbidden', message: 'This origin is not allowed to call the API.', requestId: requestIdOf(req) },
+        });
         return;
       }
       res.status(204).end();
@@ -175,23 +182,33 @@ async function main() {
     next();
   });
 
+  // Every /api request from a disallowed browser origin is rejected, not only preflights.
   app.use('/api', (req, res, next) => {
     const origin = req.get('origin');
-    if (req.method !== 'GET' && origin && ALLOWED_ORIGINS.length && !ALLOWED_ORIGINS.includes(origin)) {
-      res.status(403).json({ ok: false, error: { code: 'forbidden', message: 'This origin is not allowed to call the API.' } });
+    const reqOrigin = requestOrigin(req.protocol, req.get('host'));
+    if (origin && !isOriginAllowed(origin, reqOrigin, ORIGIN_POLICY)) {
+      logEvent('warn', 'api_origin_rejected', {
+        requestId: requestIdOf(req),
+        origin: normalizeOrigin(origin) ?? 'invalid',
+        method: req.method,
+        path: req.path,
+      });
+      res.status(403).json({
+        ok: false,
+        error: { code: 'forbidden', message: 'This origin is not allowed to call the API.', requestId: requestIdOf(req) },
+      });
       return;
     }
     next();
   });
 
-  let queue: Promise<unknown> = Promise.resolve();
-  const enqueue = <T,>(fn: () => Promise<T>): Promise<T> => {
-    const job = queue.then(fn);
-    queue = job.catch(() => undefined);
-    return job;
-  };
   const jsonError = (res: Response, status: number, code: string, message: string) => {
-    res.status(status).json({ ok: false, error: { code, message } });
+    const requestId = requestIdOf(res);
+    res.status(status).json({ ok: false, error: { code, message, ...(requestId ? { requestId } : {}) } });
+  };
+  const rateLimited = (res: Response, message: string, retryAfterSeconds = 60) => {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil(retryAfterSeconds))));
+    jsonError(res, 429, 'invalid', message);
   };
   const agentStatus = (e: unknown) => {
     if (!(e instanceof ApiError)) return 500;
@@ -201,12 +218,14 @@ async function main() {
     return 400;
   };
   const agentError = (res: Response, e: unknown) => {
+    const requestId = requestIdOf(res);
+    const idField = requestId ? { requestId } : {};
     if (e instanceof ApiError) {
-      res.status(agentStatus(e)).json({ ok: false, error: { code: e.code, message: e.message, fields: e.fields } });
+      res.status(agentStatus(e)).json({ ok: false, error: { code: e.code, message: e.message, fields: e.fields, ...idField } });
       return;
     }
-    console.error('[agent] unexpected error', e);
-    res.status(500).json({ ok: false, error: { code: 'invalid', message: 'The server could not complete the request.' } });
+    logEvent('error', 'agent_unexpected_error', { requestId, error: safeError(e, true) });
+    res.status(500).json({ ok: false, error: { code: 'invalid', message: 'The server could not complete the request.', ...idField } });
   };
   const bearer = (req: Request) => {
     const match = /^Bearer\s+(.+)$/i.exec(req.get('authorization') ?? '');
@@ -214,7 +233,7 @@ async function main() {
   };
   const clientIp = (req: Request) => req.ip ?? req.socket.remoteAddress ?? 'unknown';
 
-  app.get('/api/health', async (_req, res) => {
+  app.get('/api/health', async (req, res) => {
     try {
       await pool.query('SELECT 1');
       res.json({
@@ -223,7 +242,7 @@ async function main() {
         firebase: isFirebaseReady(),
       });
     } catch (e) {
-      res.status(503).json({ ok: false, error: errorPayload(e).error });
+      res.status(503).json(errorPayload(e, requestIdOf(req), { route: '/api/health' }));
     }
   });
 
@@ -235,7 +254,8 @@ async function main() {
     const ip = clientIp(req);
 
     if (!withinLimit(`rpc:${ip}`, RPC_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many requests. Please wait a moment and try again.');
+      logEvent('warn', 'rpc_rate_limited', { requestId: requestIdOf(req), ip, method });
+      rateLimited(res, 'Too many requests. Please wait a moment and try again.');
       return;
     }
 
@@ -245,12 +265,12 @@ async function main() {
       const until = blockUntil(ip, loginId);
       if (until > Date.now()) {
         const minutes = Math.max(1, Math.ceil((until - Date.now()) / 60_000));
-        jsonError(res, 429, 'invalid', `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
+        rateLimited(res, `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, (until - Date.now()) / 1000);
         return;
       }
     }
     if ((method === 'passwordHelp' || method === 'resolveSignInEmail') && !withinLimit(`help:${ip}`, HELP_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many lookups. Please wait a minute and try again.');
+      rateLimited(res, 'Too many lookups. Please wait a minute and try again.');
       return;
     }
 
@@ -270,31 +290,26 @@ async function main() {
       return (fn as (...a: unknown[]) => unknown)(...args);
     };
 
-    const isReadMethod = new Set([
-      'me', 'reference', 'listEvents', 'adminDashboard', 'listStudents', 'getStudent',
-      'listGuardians', 'listTeachers', 'listAdmissions', 'listUsers', 'passwordResetTargets', 'schoolAudit',
-      'platformDashboard', 'platformSchools', 'platformSchool', 'platformUsers', 'platformAudit',
-      'attendanceRegister', 'attendanceOverview', 'studentAttendance', 'timetable',
-      'listExams', 'examDetail', 'marksSheet', 'examResults', 'reportCard',
-      'listInvoices', 'studentInvoices', 'listAnnouncements', 'listThreads', 'listHomework',
-      'teacherDashboard', 'classRoster', 'familyOverview', 'exportData',
-      'staffAttendanceReport', 'listStaffRequests', 'resolveSignInEmail', 'passwordHelp',
-    ]).has(method);
-
-    const job = isReadMethod ? invoke() : enqueue(invoke);
+    const job = invoke();
     job.then(
       (result) => {
         if (method === 'signIn' || method === 'firebaseSignIn') clearFailures(ip, loginId);
-        console.log(`[api] ${method} ok ${Date.now() - started}ms`);
+        logEvent('info', 'rpc_ok', { requestId: requestIdOf(req), method, durationMs: Date.now() - started });
         res.json({ ok: true, result });
       },
       (error) => {
+        const durationMs = Date.now() - started;
+        const requestId = requestIdOf(req);
         if (method === 'signIn' && error instanceof ApiError && error.code === 'unauthenticated') {
           recordFailure(ip, loginId);
-          console.log(`[api] sign-in failure from ${ip} for ${loginId ? 'a supplied ID' : 'no ID'}`);
+          logEvent('warn', 'sign_in_failed', { requestId, ip, hasLoginId: !!loginId, durationMs });
         }
-        console.log(`[api] ${method} failed ${Date.now() - started}ms: ${error instanceof Error ? error.message : error}`);
-        res.json(errorPayload(error));
+        if (error instanceof ApiError) {
+          logEvent('warn', 'rpc_failed', {
+            requestId, method, durationMs, code: error.code,
+          });
+        }
+        res.json(errorPayload(error, requestId, { method, durationMs }));
       },
     );
   });
@@ -302,15 +317,15 @@ async function main() {
   app.post('/api/agent/pair', async (req, res) => {
     const ip = clientIp(req);
     if (!withinLimit(`agent-pair:${ip}`, AGENT_PAIR_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many pairing attempts. Wait a minute and try again.');
+      rateLimited(res, 'Too many pairing attempts. Wait a minute and try again.');
       return;
     }
     const body = (req.body ?? {}) as { code?: unknown; agentVersion?: unknown };
     try {
-      const result = await enqueue(() => agent.pair({
+      const result = await agent.pair({
         code: typeof body.code === 'string' ? body.code : '',
         agentVersion: typeof body.agentVersion === 'string' ? body.agentVersion : '',
-      }));
+      });
       res.json({ ok: true, result });
     } catch (e) {
       agentError(res, e);
@@ -320,16 +335,16 @@ async function main() {
   app.post('/api/agent/heartbeat', async (req, res) => {
     const ip = clientIp(req);
     if (!withinLimit(`agent:${ip}`, AGENT_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many agent requests. Wait a moment and try again.');
+      rateLimited(res, 'Too many agent requests. Wait a moment and try again.');
       return;
     }
     const body = (req.body ?? {}) as { cameraStatus?: unknown; cameraDetail?: unknown; agentVersion?: unknown };
     try {
-      const result = await enqueue(() => agent.heartbeat(bearer(req), {
+      const result = await agent.heartbeat(bearer(req), {
         cameraStatus: typeof body.cameraStatus === 'string' ? body.cameraStatus : '',
         cameraDetail: typeof body.cameraDetail === 'string' ? body.cameraDetail : '',
         agentVersion: typeof body.agentVersion === 'string' ? body.agentVersion : '',
-      }));
+      });
       res.json({ ok: true, result });
     } catch (e) {
       agentError(res, e);
@@ -339,11 +354,11 @@ async function main() {
   app.post('/api/agent/next-job', async (req, res) => {
     const ip = clientIp(req);
     if (!withinLimit(`agent:${ip}`, AGENT_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many agent requests. Wait a moment and try again.');
+      rateLimited(res, 'Too many agent requests. Wait a moment and try again.');
       return;
     }
     try {
-      const result = await enqueue(() => agent.nextJob(bearer(req)));
+      const result = await agent.nextJob(bearer(req));
       res.json({ ok: true, result });
     } catch (e) {
       agentError(res, e);
@@ -353,12 +368,12 @@ async function main() {
   app.post('/api/agent/jobs/:id/result', async (req, res) => {
     const ip = clientIp(req);
     if (!withinLimit(`agent:${ip}`, AGENT_PER_MINUTE, 60_000)) {
-      jsonError(res, 429, 'invalid', 'Too many agent requests. Wait a moment and try again.');
+      rateLimited(res, 'Too many agent requests. Wait a moment and try again.');
       return;
     }
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     try {
-      const result = await enqueue(() => agent.reportJob(bearer(req), String(req.params.id ?? ''), body));
+      const result = await agent.reportJob(bearer(req), String(req.params.id ?? ''), body);
       res.json({ ok: true, result });
     } catch (e) {
       agentError(res, e);
@@ -383,19 +398,29 @@ async function main() {
     if (res.headersSent) return;
     const type = (err as { type?: string } | null)?.type;
     if (type === 'entity.too.large') {
-      res.status(413).json({ ok: false, error: { code: 'invalid', message: 'That upload is too large.' } });
+      res.status(413).json({
+        ok: false,
+        error: { code: 'invalid', message: 'That upload is too large.', requestId: requestIdOf(res) },
+      });
       return;
     }
-    console.error('[api] request error', err);
-    res.status(400).json({ ok: false, error: { code: 'invalid', message: 'The request could not be read.' } });
+    logEvent('error', 'api_request_error', { requestId: requestIdOf(res), error: safeError(err, true) });
+    res.status(400).json({
+      ok: false,
+      error: { code: 'invalid', message: 'The request could not be read.', requestId: requestIdOf(res) },
+    });
   });
 
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`[api] listening on http://127.0.0.1:${port}`);
   });
+  // Keep the timeout chain ordered: PostgreSQL connect 15s < API request 20s < browser client 25s.
+  server.requestTimeout = API_REQUEST_TIMEOUT_MS;
+  server.headersTimeout = Math.min(15_000, API_REQUEST_TIMEOUT_MS);
 
   const close = async () => {
     clearInterval(sweeper);
+    await instanceLock.release().catch(() => undefined);
     await pool.end();
     process.exit(0);
   };
@@ -404,6 +429,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error('[api] startup failed:', e instanceof Error ? e.message : e);
+  logEvent('error', 'api_startup_failed', { error: safeError(e, true) });
   process.exit(1);
 });

@@ -9,9 +9,11 @@ import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 import { existsSync, readFileSync } from 'node:fs';
 import type { ID, User } from './src/domain/types';
-import { getDb, save } from './src/server/db';
+import { getDb } from './src/server/db';
+import { runChanged } from './src/server/util';
 import { setFirebaseVerifier, type VerifiedFirebaseUser } from './src/server/authz';
 import { setFirebaseHooks } from './src/server/hooks';
+import { logEvent, safeError } from './src/server/logger';
 
 let app: App | null = null;
 let initialized = false;
@@ -57,7 +59,7 @@ export function initFirebaseAdmin(): boolean {
     console.log(`[firebase] admin ready (project: ${app.options.projectId ?? 'default'})`);
     return true;
   } catch (e) {
-    console.warn('[firebase] initialization skipped:', e instanceof Error ? e.message : e);
+    logEvent('warn', 'firebase_init_skipped', { error: safeError(e) });
     app = null;
     return false;
   }
@@ -128,7 +130,7 @@ export async function syncFirebaseUser(user: User, initialPassword?: string): Pr
       loginId: user.loginId,
     });
   } catch (e) {
-    console.warn(`[firebase] syncFirebaseUser(${user.loginId}) failed:`, e instanceof Error ? e.message : e);
+    logEvent('warn', 'firebase_sync_user_failed', { error: safeError(e) });
   }
 }
 
@@ -147,7 +149,7 @@ export async function resetFirebaseUserPassword(user: User, temporaryPassword: s
     await auth.updateUser(fbUser.uid, { password: temporaryPassword, disabled: !user.active });
     await auth.revokeRefreshTokens(fbUser.uid);
   } catch (e) {
-    console.warn(`[firebase] resetFirebaseUserPassword(${user.loginId}) failed:`, e instanceof Error ? e.message : e);
+    logEvent('warn', 'firebase_reset_password_failed', { error: safeError(e) });
   }
 }
 
@@ -163,7 +165,7 @@ export async function setFirebaseUserDisabled(user: User, disabled: boolean): Pr
     await auth.updateUser(fbUser.uid, { disabled });
     if (disabled) await auth.revokeRefreshTokens(fbUser.uid);
   } catch (e) {
-    console.warn(`[firebase] setFirebaseUserDisabled(${user.loginId}) failed:`, e instanceof Error ? e.message : e);
+    logEvent('warn', 'firebase_set_disabled_failed', { error: safeError(e) });
   }
 }
 
@@ -214,14 +216,17 @@ export function dispatchFcm(msg: PushMessage): void {
           }
         });
       } catch (e) {
-        console.warn('[fcm] sendEachForMulticast failed:', e instanceof Error ? e.message : e);
+        logEvent('warn', 'fcm_send_failed', { error: safeError(e) });
       }
     }
     if (badTokens.length) {
       const drop = new Set(badTokens);
-      const current = getDb();
-      current.fcmTokens = current.fcmTokens.filter((t) => !drop.has(t.token));
-      await save().catch(() => undefined);
+      await runChanged(() => {
+        const current = getDb();
+        const before = current.fcmTokens.length;
+        current.fcmTokens = current.fcmTokens.filter((t) => !drop.has(t.token));
+        return { value: undefined, changed: current.fcmTokens.length !== before };
+      }).catch(() => undefined);
     }
   })();
 }

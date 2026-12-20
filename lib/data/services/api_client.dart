@@ -17,8 +17,15 @@ class ApiClient {
       : _base = baseUrl ?? AppConfig.resolvedApiBase(),
         _client = client ?? http.Client();
 
-  final String _base;
+  String _base;
   final http.Client _client;
+
+  String get baseUrl => _base;
+
+  void setBaseUrl(String next) {
+    final clean = next.trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isNotEmpty) _base = clean;
+  }
 
   Future<dynamic> rpc(String method, List<dynamic> args, {String? bearerToken}) async {
     http.Response response;

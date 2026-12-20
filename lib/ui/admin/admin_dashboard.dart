@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/format.dart';
+import '../../core/theme.dart';
 import '../../data/repositories/session_controller.dart';
 import '../core/widgets.dart';
 
@@ -17,6 +18,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Map<String, dynamic>? _data;
   String? _error;
   bool _loading = true;
+  int _lastPushSerial = 0;
 
   @override
   void initState() {
@@ -31,7 +33,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     super.dispose();
   }
 
-  int _lastPushSerial = 0;
   void _onSessionChange() {
     if (widget.session.pushSerial != _lastPushSerial) {
       _lastPushSerial = widget.session.pushSerial;
@@ -65,6 +66,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final d = _data;
+    final school = widget.session.me?.school;
     final att = d?['attendance'] as Map<String, dynamic>?;
     final fees = d?['fees'] as Map<String, dynamic>?;
     final upcoming = ((d?['upcoming'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
@@ -72,293 +74,493 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final platformNotices = ((d?['platformNotices'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final recent = ((d?['recent'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final attWaiting = ((att?['waiting'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final compact = MediaQuery.sizeOf(context).width < 600;
 
     return AsyncPanel<Map<String, dynamic>>(
       loading: _loading,
       error: _error,
       data: d,
       onRetry: _load,
-      builder: (data) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          HeroBanner(
-            eyebrow: 'School Administration',
-            title: widget.session.me?.school?.name ?? 'School overview',
-            subtitle: Formatting.fmtDate(Formatting.todayIso(), style: 'long'),
-            actions: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: Colors.white.withValues(alpha: 0.1),
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+      builder: (data) {
+        final shortcuts = <_OfficeShortcut>[
+          const _OfficeShortcut(icon: Icons.school_outlined, label: 'Students', route: '/admin/students', tone: Color(0xFF0F766E)),
+          const _OfficeShortcut(icon: Icons.family_restroom_outlined, label: 'Pair Parents', route: '/admin/guardians', tone: Color(0xFF0369A1)),
+          const _OfficeShortcut(icon: Icons.person_outline, label: 'Faculty', route: '/admin/teachers', tone: Color(0xFF6D28D9)),
+          if (widget.session.hasModule('attendance'))
+            const _OfficeShortcut(icon: Icons.fact_check_outlined, label: 'Subject Att.', route: '/admin/attendance', tone: Color(0xFF047857)),
+          if (widget.session.hasModule('fees'))
+            const _OfficeShortcut(icon: Icons.payments_outlined, label: 'Student Fees', route: '/admin/fees', tone: Color(0xFFB45309)),
+          if (widget.session.hasModule('timetable'))
+            const _OfficeShortcut(icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/admin/timetable', tone: Color(0xFF4338CA)),
+          if (widget.session.hasModule('attendance'))
+            const _OfficeShortcut(icon: Icons.badge_outlined, label: 'Staff Att.', route: '/admin/staff-attendance', tone: Color(0xFF0F766E)),
+          if (widget.session.hasModule('communication'))
+            const _OfficeShortcut(icon: Icons.campaign_outlined, label: 'Post Notice', route: '/admin/notices', tone: Color(0xFFBE185D)),
+        ];
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 1. Campus Branded Emerald Header (Distinct School Office Identity)
+            Container(
+              padding: EdgeInsets.all(compact ? 18 : 26),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF064E3B), Color(0xFF0F766E), Color(0xFF047857)],
                 ),
-                onPressed: _load,
-                icon: const Icon(Icons.refresh, size: 16),
-                label: const Text('Refresh'),
-              ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF0F172A)),
-                onPressed: () => context.go('/admin/students'),
-                icon: const Icon(Icons.person_add_outlined, size: 16),
-                label: const Text('Students'),
-              ),
-            ],
-          ),
-          if (platformNotices.isNotEmpty) ...[
-            PanelCard(
-              title: 'Platform announcements (${platformNotices.length})',
-              child: Column(
-                children: [
-                  for (final b in platformNotices)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.campaign_outlined, size: 20),
-                      title: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text('${b['body'] ?? ''}\nFrom ${b['createdBy'] ?? 'Platform'} · ${Formatting.fmtDateTime(b['createdAt'] as String?)}'),
-                      trailing: const StatusBadge(value: 'platform', labelOverride: 'Platform'),
-                    ),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x1E064E3B), blurRadius: 24, offset: Offset(0, 10)),
                 ],
               ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          FactGrid(
-            items: [
-              FactItem(
-                label: 'Active students',
-                value: '${data['students'] ?? 0}',
-                onTap: () => context.go('/admin/students'),
-              ),
-              FactItem(
-                label: 'Faculty / teachers',
-                value: '${data['teachers'] ?? 0}',
-                onTap: () => context.go('/admin/teachers'),
-              ),
-              FactItem(
-                label: 'Classes',
-                value: '${data['classes'] ?? 0}',
-                onTap: () => context.go('/admin/classes'),
-              ),
-              FactItem(
-                label: 'Waiting admissions',
-                value: '${data['admissionsWaiting'] ?? 0}',
-                onTap: () => context.go('/admin/admissions'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final twoCol = constraints.maxWidth >= 820;
-              final attPanel = att == null
-                  ? null
-                  : PanelCard(
-                      title: 'Attendance today',
-                      actions: [
-                        OutlinedButton(
-                          onPressed: () => context.go('/admin/attendance'),
-                          child: const Text('Open register'),
-                        ),
-                      ],
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (att['workingDay'] != true)
-                            const CalloutBanner(
-                              tone: BadgeTone.info,
-                              message: 'Today is marked as a non-working day / holiday on the school calendar.',
-                            )
-                          else ...[
-                            if (platformNotices.isNotEmpty) ...[
-            PanelCard(
-              title: 'Platform announcements (${platformNotices.length})',
-              child: Column(
+              child: Wrap(
+                spacing: 18,
+                runSpacing: 16,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  for (final b in platformNotices)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.campaign_outlined, size: 20),
-                      title: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text('${b['body'] ?? ''}\nFrom ${b['createdBy'] ?? 'Platform'} · ${Formatting.fmtDateTime(b['createdAt'] as String?)}'),
-                      trailing: const StatusBadge(value: 'platform', labelOverride: 'Platform'),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          FactGrid(
-                              inset: true,
-                              items: [
-                                FactItem(label: 'Registers taken', value: '${att['taken'] ?? 0} / ${att['classes'] ?? 0}'),
-                                FactItem(label: 'Present', value: '${att['present'] ?? 0}'),
-                                FactItem(label: 'Absent', value: '${att['absent'] ?? 0}'),
-                                FactItem(label: 'On leave', value: '${att['leave'] ?? 0}'),
-                              ],
-                            ),
-                            if (attWaiting.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                'Still waiting (${attWaiting.length})',
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 660),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SchoolLogo(logo: school?.logo, size: compact ? 48 : 58, borderRadius: 12),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'SCHOOL PRINCIPAL & OFFICE DESK · ${school?.code ?? ''}',
+                                  style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6),
+                                ),
                               ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  for (final c in attWaiting)
-                                    Chip(
-                                      label: Text('${c['label']} · ${c['classTeacher'] ?? 'Unassigned'}'),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                ],
+                              const SizedBox(height: 8),
+                              Text(
+                                school?.name ?? 'School Workspace',
+                                style: TextStyle(color: Colors.white, fontSize: compact ? 20 : 25, fontWeight: FontWeight.w800, height: 1.15),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${Formatting.fmtDate(Formatting.todayIso(), style: 'long')}'
+                                '${(school?.city.isNotEmpty ?? false) ? ' · ${school!.city}' : ''}'
+                                '${(school?.principal.isNotEmpty ?? false) ? ' · Principal: ${school!.principal}' : ''}',
+                                style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 13.5),
                               ),
                             ],
-                          ],
-                        ],
-                      ),
-                    );
-
-              final feePanel = fees == null
-                  ? null
-                  : PanelCard(
-                      title: 'Fee summary',
-                      actions: [
-                        OutlinedButton(
-                          onPressed: () => context.go('/admin/fees'),
-                          child: const Text('Open fees'),
+                          ),
                         ),
                       ],
-                      child: FactGrid(
-                        inset: true,
-                        items: [
-                          FactItem(label: 'Billed', value: Formatting.fmtMoney((fees['billed'] as num?) ?? 0)),
-                          FactItem(label: 'Collected', value: Formatting.fmtMoney((fees['collected'] as num?) ?? 0)),
-                          FactItem(label: 'Outstanding', value: Formatting.fmtMoney((fees['outstanding'] as num?) ?? 0)),
-                          FactItem(label: 'Overdue invoices', value: '${fees['overdue'] ?? 0}'),
-                        ],
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.1),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
+                        ),
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Refresh'),
                       ),
-                    );
-
-              if (attPanel == null && feePanel == null) return const SizedBox.shrink();
-              if (twoCol && attPanel != null && feePanel != null) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: attPanel),
-                    const SizedBox(width: 16),
-                    Expanded(child: feePanel),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ?attPanel,
-                  if (attPanel != null && feePanel != null) const SizedBox(height: 16),
-                  ?feePanel,
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final twoCol = constraints.maxWidth >= 820;
-              final upcomingPanel = PanelCard(
-                title: 'Upcoming calendar',
-                actions: [
-                  OutlinedButton(
-                    onPressed: () => context.go('/admin/calendars'),
-                    child: const Text('Calendars'),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF064E3B)),
+                        onPressed: () => context.go('/admin/students'),
+                        icon: const Icon(Icons.person_add_outlined, size: 16),
+                        label: const Text('Students'),
+                      ),
+                      if (widget.session.hasModule('fees'))
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFECFDF5), foregroundColor: const Color(0xFF065F46)),
+                          onPressed: () => context.go('/admin/fees'),
+                          icon: const Icon(Icons.payments_outlined, size: 16),
+                          label: const Text('Fee ledger'),
+                        ),
+                    ],
                   ),
                 ],
-                child: upcoming.isEmpty
-                    ? const EmptyState(title: 'Nothing upcoming', subtitle: 'No events scheduled ahead.')
-                    : Column(
-                        children: [
-                          for (final ev in upcoming)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(ev['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text('${Formatting.fmtDate(ev['date'] as String?)} · ${ev['calendar'] ?? 'school'}'),
-                              trailing: StatusBadge(value: ev['kind'] as String? ?? 'event'),
-                            ),
-                        ],
-                      ),
-              );
+              ),
+            ),
+            const SizedBox(height: 16),
 
-              final noticePanel = widget.session.hasModule('communication')
-                  ? PanelCard(
-                      title: 'Recent notices',
-                      actions: [
-                        OutlinedButton(
-                          onPressed: () => context.go('/admin/notices'),
-                          child: const Text('All notices'),
+            // 2. Platform Announcements Alert Strip
+            if (platformNotices.isNotEmpty) ...[
+              PanelCard(
+                title: 'Platform announcements (${platformNotices.length})',
+                child: Column(
+                  children: [
+                    for (final b in platformNotices)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.campaign_outlined, size: 20, color: Color(0xFF0F766E)),
+                        title: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('${b['body'] ?? ''}\nFrom ${b['createdBy'] ?? 'Platform'} · ${Formatting.fmtDateTime(b['createdAt'] as String?)}'),
+                        trailing: const StatusBadge(value: 'platform', labelOverride: 'Platform'),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
+            // 3. School Quick Office Actions Strip
+            PanelCard(
+              title: 'Quick campus desk actions',
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final cols = c.maxWidth >= 820 ? 4 : (c.maxWidth >= 460 ? 2 : 1);
+                  const gap = 10.0;
+                  final itemW = (c.maxWidth - gap * (cols - 1)) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final s in shortcuts)
+                        SizedBox(
+                          width: itemW,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => context.go(s.route),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: KakshaColors.surfaceSoft,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: KakshaColors.rule),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: s.tone.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Icon(s.icon, size: 18, color: s.tone),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      s.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: KakshaColors.ink),
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_right_rounded, size: 18, color: KakshaColors.muted),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
-                      ],
-                      child: notices.isEmpty
-                          ? const EmptyState(title: 'No notices posted', subtitle: 'Post a notice to notify families and staff.')
-                          : Column(
+                    ],
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // 4. Campus Census Row
+            FactGrid(
+              items: [
+                FactItem(
+                  label: 'Enrolled students',
+                  value: '${data['students'] ?? 0}',
+                  note: 'View student directory',
+                  onTap: () => context.go('/admin/students'),
+                ),
+                FactItem(
+                  label: 'Active faculty',
+                  value: '${data['teachers'] ?? 0}',
+                  note: 'Teaching & class staff',
+                  onTap: () => context.go('/admin/teachers'),
+                ),
+                FactItem(
+                  label: 'Classes running',
+                  value: '${data['classes'] ?? 0}',
+                  note: 'Subjects & assignments',
+                  onTap: () => context.go('/admin/classes'),
+                ),
+                FactItem(
+                  label: 'Admissions waiting',
+                  value: '${data['admissionsWaiting'] ?? 0}',
+                  note: 'Review applicants',
+                  onTap: () => context.go('/admin/admissions'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // 5. Daily School Operations: Subject Attendance Progress + Fee Health
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final twoCol = constraints.maxWidth >= 820;
+
+                Widget? attPanel;
+                if (att != null) {
+                  final taken = (att['taken'] as num?)?.toInt() ?? 0;
+                  final totalRegs = (att['classes'] as num?)?.toInt() ?? 0;
+                  final progress = totalRegs > 0 ? (taken / totalRegs).clamp(0.0, 1.0) : 0.0;
+                  attPanel = PanelCard(
+                    title: 'Today’s subject attendance',
+                    actions: [
+                      OutlinedButton(
+                        onPressed: () => context.go('/admin/attendance'),
+                        child: const Text('Open registers'),
+                      ),
+                    ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (att['workingDay'] != true)
+                          const CalloutBanner(
+                            tone: BadgeTone.info,
+                            message: 'Today is marked as a non-working day / holiday on the school calendar.',
+                          )
+                        else ...[
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('$taken of $totalRegs subject registers marked', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              Text('${(progress * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F766E))),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 8,
+                              backgroundColor: KakshaColors.ruleSoft,
+                              color: const Color(0xFF0F766E),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          FactGrid(
+                            inset: true,
+                            items: [
+                              FactItem(label: 'Present', value: '${att['present'] ?? 0}'),
+                              FactItem(label: 'Absent', value: '${att['absent'] ?? 0}'),
+                              FactItem(label: 'On leave', value: '${att['leave'] ?? 0}'),
+                            ],
+                          ),
+                          if (attWaiting.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Text('Pending registers (${attWaiting.length})', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
                               children: [
-                                for (final n in notices)
-                                  ListTile(
-                                    dense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(n['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                                    subtitle: Text('${n['audience'] ?? 'all'} · ${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
+                                for (final c in attWaiting)
+                                  ActionChip(
+                                    label: Text('${c['label']} · ${c['classTeacher'] ?? 'Unassigned'}'),
+                                    onPressed: () => context.go('/admin/attendance'),
                                   ),
                               ],
                             ),
-                    )
-                  : null;
+                          ],
+                        ],
+                      ],
+                    ),
+                  );
+                }
 
-              if (twoCol && noticePanel != null) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Widget? feePanel;
+                if (fees != null) {
+                  final billed = (fees['billed'] as num?) ?? 0;
+                  final collected = (fees['collected'] as num?) ?? 0;
+                  final outstanding = (fees['outstanding'] as num?) ?? 0;
+                  final overdue = (fees['overdue'] as num?)?.toInt() ?? 0;
+                  final feeRatio = billed > 0 ? (collected / billed).clamp(0.0, 1.0).toDouble() : 0.0;
+                  feePanel = PanelCard(
+                    title: 'School fee collection',
+                    actions: [
+                      OutlinedButton(
+                        onPressed: () => context.go('/admin/fees'),
+                        child: const Text('Student fee ledger'),
+                      ),
+                    ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Collected ${Formatting.fmtMoney(collected)} of ${Formatting.fmtMoney(billed)}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                            Text('${(feeRatio * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: feeRatio,
+                            minHeight: 8,
+                            backgroundColor: KakshaColors.ruleSoft,
+                            color: const Color(0xFF059669),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        FactGrid(
+                          inset: true,
+                          items: [
+                            FactItem(label: 'Collected', value: Formatting.fmtMoney(collected)),
+                            FactItem(label: 'Outstanding', value: Formatting.fmtMoney(outstanding)),
+                            FactItem(label: 'Overdue invoices', value: '$overdue'),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                if (attPanel == null && feePanel == null) return const SizedBox.shrink();
+                if (twoCol && attPanel != null && feePanel != null) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: attPanel),
+                      const SizedBox(width: 16),
+                      Expanded(child: feePanel),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: upcomingPanel),
-                    const SizedBox(width: 16),
-                    Expanded(child: noticePanel),
+                    ?attPanel,
+                    if (attPanel != null && feePanel != null) const SizedBox(height: 16),
+                    ?feePanel,
                   ],
                 );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  upcomingPanel,
-                  if (noticePanel != null) ...[const SizedBox(height: 16), noticePanel],
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 16),
-          PanelCard(
-            title: 'Recent changes',
-            actions: [
-              OutlinedButton(
-                onPressed: () => context.go('/admin/audit'),
-                child: const Text('Full audit log'),
-              ),
-            ],
-            flush: true,
-            child: ResponsiveTable<Map<String, dynamic>>(
-              rows: recent,
-              empty: const EmptyState(title: 'No recent activity', subtitle: 'School changes will appear here.'),
-              cols: [
-                TableCol(head: 'When', cell: (r) => Text(Formatting.fmtDateTime(r['at'] as String?))),
-                TableCol(head: 'Who', lead: true, cell: (r) => Text(r['actorName'] as String? ?? '—')),
-                TableCol(head: 'Action', cell: (r) => StatusBadge(value: r['action'] as String? ?? '')),
-                TableCol(head: 'Detail', cell: (r) => Text(r['detail'] as String? ?? '—')),
-              ],
+              },
             ),
-          ),
-        ],
-      ),
+            const SizedBox(height: 16),
+
+            // 6. Campus Calendar & Recent Notices
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final twoCol = constraints.maxWidth >= 820;
+                final upcomingPanel = PanelCard(
+                  title: 'Upcoming school calendar',
+                  actions: [
+                    OutlinedButton(
+                      onPressed: () => context.go('/admin/calendar'),
+                      child: const Text('Calendars'),
+                    ),
+                  ],
+                  child: upcoming.isEmpty
+                      ? const EmptyState(title: 'Nothing upcoming', subtitle: 'No events scheduled ahead.')
+                      : Column(
+                          children: [
+                            for (final ev in upcoming)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(ev['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                subtitle: Text('${Formatting.fmtDate(ev['date'] as String?)} · ${ev['calendar'] ?? 'school'}'),
+                                trailing: StatusBadge(value: ev['type'] as String? ?? 'event'),
+                              ),
+                          ],
+                        ),
+                );
+
+                final noticePanel = widget.session.hasModule('communication')
+                    ? PanelCard(
+                        title: 'Recent school notices',
+                        actions: [
+                          OutlinedButton(
+                            onPressed: () => context.go('/admin/notices'),
+                            child: const Text('All notices'),
+                          ),
+                        ],
+                        child: notices.isEmpty
+                            ? const EmptyState(title: 'No notices posted', subtitle: 'Post a notice to notify families and staff.')
+                            : Column(
+                                children: [
+                                  for (final n in notices)
+                                    ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(n['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                      subtitle: Text('${n['audience'] ?? 'all'} · ${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
+                                    ),
+                                ],
+                              ),
+                      )
+                    : null;
+
+                if (twoCol && noticePanel != null) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: upcomingPanel),
+                      const SizedBox(width: 16),
+                      Expanded(child: noticePanel),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    upcomingPanel,
+                    if (noticePanel != null) ...[const SizedBox(height: 16), noticePanel],
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // 7. Recent School Activity Log
+            PanelCard(
+              title: 'Recent campus changes',
+              actions: [
+                OutlinedButton(
+                  onPressed: () => context.go('/admin/audit'),
+                  child: const Text('Full audit log'),
+                ),
+              ],
+              flush: true,
+              child: ResponsiveTable<Map<String, dynamic>>(
+                rows: recent,
+                empty: const EmptyState(title: 'No changes recorded yet'),
+                cols: [
+                  TableCol(head: 'When', cell: (r) => Text(Formatting.fmtDateTime(r['at'] as String?))),
+                  TableCol(head: 'Action', lead: true, cell: (r) => Text(r['action'] as String? ?? '')),
+                  TableCol(head: 'Details', cell: (r) => Text(r['detail'] as String? ?? '')),
+                  TableCol(head: 'By', cell: (r) => Text('${r['actor'] ?? ''} (${r['actorRole'] ?? ''})')),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
+}
+
+class _OfficeShortcut {
+  const _OfficeShortcut({required this.icon, required this.label, required this.route, required this.tone});
+  final IconData icon;
+  final String label;
+  final String route;
+  final Color tone;
 }
