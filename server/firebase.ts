@@ -120,6 +120,7 @@ export async function syncFirebaseUser(user: User, initialPassword?: string): Pr
         email: user.email,
         displayName: user.name,
         disabled: !user.active,
+        ...(initialPassword ? { password: initialPassword } : {}),
       });
     }
     user.firebaseUid = fbUser.uid;

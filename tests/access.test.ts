@@ -922,5 +922,50 @@ describe('session security', () => {
     expect(db().guardians.filter((g) => g.studentIds.includes(stu.id))).toHaveLength(2);
     await api.linkGuardian(admin, g4.id, stu.id, true);
     expect(db().guardians.filter((g) => g.studentIds.includes(stu.id))).toHaveLength(3);
+
+    // Account creation email uniqueness & lowercase normalization checks across roles
+    expect(await code(api.createSchool(owner, {
+      name: 'Duplicate Admin Email School',
+      code: 'DUP',
+      city: 'Delhi',
+      email: 'office@dupschool.example',
+      adminName: 'Dup Admin',
+      adminEmail: 'principal@apexschool.example',
+      plan: 'Starter',
+      status: 'active',
+      renewsOn: addDays(todayISO(), 90),
+    }))).toBe('invalid');
+
+    const teacherCreated = await api.saveTeacher(admin, {
+      name: 'Kiran Joshi',
+      email: 'Kiran.Joshi@Greenfield.Test',
+      phone: '+91 90002 10001',
+      employeeNo: 'T-NEW1',
+      joinedOn: todayISO(),
+      status: 'active',
+    });
+    expect(teacherCreated.email).toBe('kiran.joshi@greenfield.test');
+
+    // Reusing teacher's email on another teacher or guardian must be rejected
+    expect(await code(api.saveTeacher(admin, {
+      name: 'Duplicate Email Teacher',
+      email: 'kiran.joshi@greenfield.test',
+      phone: '+91 90002 10002',
+      employeeNo: 'T-NEW2',
+      joinedOn: todayISO(),
+      status: 'active',
+    }))).toBe('invalid');
+
+    expect(await code(api.createStudent(admin, {
+      name: 'Guardian Email Conflict Student',
+      dob: '2014-05-05',
+      gender: 'F',
+      classId: cls.id,
+      address: '10 Main Road',
+      guardianName: 'Conflict Guardian',
+      guardianRelation: 'Mother',
+      guardianPhone: '+91 90002 10003',
+      guardianEmail: 'kiran.joshi@greenfield.test',
+    }))).toBe('invalid');
   });
 });

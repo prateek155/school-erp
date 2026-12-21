@@ -882,6 +882,15 @@ Future<void> showFormDialog(
                 errs[f.name] = (f.type == FieldType.select || f.type == FieldType.multiCheck || f.type == FieldType.image)
                     ? 'Choose ${f.label.toLowerCase()}.'
                     : 'Enter ${f.label.toLowerCase()}.';
+              } else if (!isEmpty && v is String) {
+                final trimmed = v.trim();
+                if (f.type == FieldType.email && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(trimmed)) {
+                  errs[f.name] = 'Enter a valid email address.';
+                } else if (f.type == FieldType.date && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) {
+                  errs[f.name] = 'Use YYYY-MM-DD format.';
+                } else if (f.type == FieldType.number && double.tryParse(trimmed) == null) {
+                  errs[f.name] = 'Enter a valid number.';
+                }
               }
             }
             if (errs.isNotEmpty) {

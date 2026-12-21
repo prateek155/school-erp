@@ -194,7 +194,7 @@ async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
         name: str(d.guardianName),
         relation: str(d.guardianRelation) || 'Guardian',
         phone: gPhone,
-        email: str(d.guardianEmail) || `${slug(str(d.guardianName))}.${db.seq}@${schoolDomain(school)}`,
+        email: gEmail || `${slug(str(d.guardianName))}.${db.seq}@${schoolDomain(school)}`,
         studentIds: [st.id],
       };
       db.guardians.push(g);
@@ -210,7 +210,7 @@ type TeacherValues = { name: string; email: string; phone: string; employeeNo: s
 
 async function addTeacher(ctx: Ctx, vals: TeacherValues): Promise<Teacher> {
   const { db, school } = ctx;
-  const t: Teacher = { id: nid(db, 'tch'), schoolId: school.id, ...vals };
+  const t: Teacher = { id: nid(db, 'tch'), schoolId: school.id, ...vals, email: str(vals.email).toLowerCase() };
   db.teachers.push(t);
   const teacherUser = await createAccount(db, school.id, 'teacher', {
     name: t.name, email: t.email, teacherId: t.id, active: t.status !== 'left',
@@ -486,11 +486,12 @@ export const core = {
     const { db, user } = await authorizePlatform(token);
     const school = getGlobalIndex(db).schoolById(schoolId);
     if (!school) throw notFound('School');
+    const cleanEmail = str(d.email).toLowerCase();
     check({
       name: need(d.name, 'the administrator’s name'),
-      email: emailRule(d.email, true) || (emailTakenGlobally(db, d.email) ? 'Another account already uses this email address.' : false),
+      email: emailRule(cleanEmail, true) || (emailTakenGlobally(db, cleanEmail) ? 'Another account already uses this email address.' : false),
     });
-    const u = await createAccount(db, school.id, 'admin', { name: str(d.name), email: str(d.email) });
+    const u = await createAccount(db, school.id, 'admin', { name: str(d.name), email: cleanEmail });
     await firebaseHooks.syncUser(u, INITIAL_PASSWORD);
     log(db, user, 'platform', school.id, 'Imported an administrator', `${u.name} (${u.loginId})`);
     log(db, user, 'school', school.id, 'Administrator added by platform owner', `${u.name} (${u.loginId})`);
@@ -513,6 +514,7 @@ export const core = {
     const { db, user } = await authorizePlatform(token);
     const code = str(d.code).toUpperCase();
     const domain = (str(d.email).split('@')[1] ?? '').trim().toLowerCase();
+    const adminEmail = str(d.adminEmail).toLowerCase();
     check({
       name: need(d.name, 'the school name'),
       logo: schoolLogoProblem(d.logo),
@@ -521,7 +523,8 @@ export const core = {
       email: emailRule(d.email, true)
         || (!domain ? 'Enter the school’s office email so its sign-in domain can be set.' : db.schools.some((s) => schoolDomain(s) === domain) ? 'Another school already uses this email domain. Use the school’s own domain.' : false),
       adminName: need(d.adminName, 'the first administrator’s name'),
-      adminEmail: emailRule(d.adminEmail, true),
+      adminEmail: emailRule(adminEmail, true)
+        || (emailTakenGlobally(db, adminEmail) ? 'Another account already uses this administrator email.' : false),
       plan: need(d.plan, 'a plan name'),
       renewsOn: isValidDate(d.renewsOn) ? false : 'Enter the renewal date.',
     });
@@ -544,7 +547,7 @@ export const core = {
     db.schools.push(school);
     const y = Number(todayISO().slice(0, 4)) - (Number(todayISO().slice(5, 7)) < 4 ? 1 : 0);
     db.years.push({ id: nid(db, 'yr'), schoolId: school.id, name: `${y}–${String(y + 1).slice(2)}`, start: `${y}-04-01`, end: `${y + 1}-03-31`, current: true });
-    const adminUser = await createAccount(db, school.id, 'admin', { name: str(d.adminName), email: str(d.adminEmail) });
+    const adminUser = await createAccount(db, school.id, 'admin', { name: str(d.adminName), email: adminEmail });
     await firebaseHooks.syncUser(adminUser, INITIAL_PASSWORD);
     log(db, user, 'platform', school.id, 'Created school workspace', school.name);
     return { ...school, adminLoginId: adminUser.loginId, adminEmail: adminUser.email, temporaryPassword: INITIAL_PASSWORD };
@@ -946,7 +949,17 @@ export const core = {
 
   createStudent: (token: string | null, d: StudentInput) => run(async () => {
     const ctx = await authorize(token, ['admin']);
-    check({ ...studentRules(ctx, d), guardianName: need(d.guardianName, 'a parent or guardian’s name'), guardianPhone: need(d.guardianPhone, 'a contact phone number'), guardianEmail: emailRule(d.guardianEmail) });
+    const gEmail = str(d.guardianEmail).toLowerCase();
+    const gPhone = str(d.guardianPhone);
+    const matchedGuardian = getIndex(ctx).guardianByContact(gEmail, gPhone);
+    const matchedUserId = matchedGuardian ? getIndex(ctx).userForGuardian(matchedGuardian.id)?.id : undefined;
+    check({
+      ...studentRules(ctx, d),
+      guardianName: need(d.guardianName, 'a parent or guardian’s name'),
+      guardianPhone: need(d.guardianPhone, 'a contact phone number'),
+      guardianEmail: emailRule(gEmail)
+        || (gEmail && emailTakenGlobally(ctx.db, gEmail, matchedUserId) ? 'Another account already uses this guardian email address.' : false),
+    });
     return createStudent(ctx, d);
   }),
 
@@ -971,10 +984,15 @@ export const core = {
           guardianName: str(row.guardianName), guardianRelation: str(row.guardianRelation),
           guardianPhone: str(row.guardianPhone), guardianEmail: str(row.guardianEmail),
         };
+        const gEmail = str(d.guardianEmail).toLowerCase();
+        const gPhone = str(d.guardianPhone);
+        const matchedGuardian = d.guardianName ? getIndex(ctx).guardianByContact(gEmail, gPhone) : undefined;
+        const matchedUserId = matchedGuardian ? getIndex(ctx).userForGuardian(matchedGuardian.id)?.id : undefined;
         check({
           ...studentRules(ctx, d),
-          guardianPhone: d.guardianName && !str(d.guardianPhone) ? 'Enter a contact phone number for the guardian.' : false,
-          guardianEmail: emailRule(d.guardianEmail),
+          guardianPhone: d.guardianName && !gPhone ? 'Enter a contact phone number for the guardian.' : false,
+          guardianEmail: emailRule(gEmail)
+            || (gEmail && emailTakenGlobally(db, gEmail, matchedUserId) ? 'Another account already uses this guardian email address.' : false),
         });
         const guardianCount = db.guardians.length;
         const st = await createStudent(ctx, d);
@@ -1013,7 +1031,7 @@ export const core = {
       acct.name = s.name;
       if (d.email !== undefined) acct.email = nextEmail;
       syncLoginId(db, acct, s.admissionNo, school);
-      await firebaseHooks.syncUser(acct);
+      await firebaseHooks.syncUser(acct, !acct.firebaseUid && acct.mustChangePassword && acct.email ? INITIAL_PASSWORD : undefined);
     }
     log(db, user, 'school', school.id, moved ? 'Moved student to another class' : 'Updated student record', `${s.name} (${s.admissionNo})`);
   }),
@@ -1054,10 +1072,11 @@ export const core = {
       ? [...new Set(rawIds.map((sid) => str(sid)).filter(Boolean))].map((sid) => assertStudent(ctx, sid).id)
       : undefined;
     const accountId = id ? idx.userForGuardian(id)?.id : undefined;
+    const cleanEmail = str(d.email).toLowerCase();
     check({
       name: need(d.name, 'the guardian’s name'),
       phone: need(d.phone, 'a contact phone number'),
-      email: emailRule(d.email) || (str(d.email) && emailTakenGlobally(db, str(d.email), accountId) ? 'Another account already uses this email address.' : false),
+      email: emailRule(cleanEmail) || (cleanEmail && emailTakenGlobally(db, cleanEmail, accountId) ? 'Another account already uses this email address.' : false),
       relation: need(d.relation, 'the relationship, such as Mother'),
     });
     if (linkedIds) {
@@ -1066,7 +1085,7 @@ export const core = {
     if (id) {
       const g = idx.guardianById(id);
       if (!g) throw notFound('Guardian');
-      Object.assign(g, { name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: str(d.email) || g.email });
+      Object.assign(g, { name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: cleanEmail || g.email });
       if (linkedIds !== undefined) g.studentIds = linkedIds;
       const acct = idx.userForGuardian(id);
       if (acct) { acct.name = g.name; acct.email = g.email; await firebaseHooks.syncUser(acct); }
@@ -1074,7 +1093,7 @@ export const core = {
       return g;
     }
     const finalIds = linkedIds ?? [];
-    const g = { id: nid(db, 'grd'), schoolId: school.id, name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: str(d.email) || `${slug(str(d.name))}.${db.seq}@${schoolDomain(school)}`, studentIds: finalIds };
+    const g = { id: nid(db, 'grd'), schoolId: school.id, name: str(d.name), relation: str(d.relation), phone: str(d.phone), email: cleanEmail || `${slug(str(d.name))}.${db.seq}@${schoolDomain(school)}`, studentIds: finalIds };
     db.guardians.push(g);
     const parentUser = await createAccount(db, school.id, 'parent', { name: g.name, email: g.email, guardianId: g.id });
     await firebaseHooks.syncUser(parentUser, INITIAL_PASSWORD);
@@ -1113,11 +1132,14 @@ export const core = {
     const { db, user, school } = ctx;
     const idx = getIndex(ctx);
     const accountId = id ? idx.userForTeacher(id)?.id : undefined;
+    const cleanEmail = str(d.email).toLowerCase();
     check({
-      name: need(d.name, 'the teacher’s full name'), email: emailRule(d.email, true), joinedOn: isValidDate(d.joinedOn) ? false : 'Enter the joining date.',
+      name: need(d.name, 'the teacher’s full name'),
+      email: emailRule(cleanEmail, true) || (emailTakenGlobally(db, cleanEmail, accountId) ? 'Another account already uses this email address.' : false),
+      joinedOn: isValidDate(d.joinedOn) ? false : 'Enter the joining date.',
       employeeNo: need(d.employeeNo, 'an employee number') || (/[@\s]/.test(str(d.employeeNo)) ? 'The employee number cannot contain spaces or @.' : idx.teachers.some((t) => t.employeeNo === str(d.employeeNo) && t.id !== id) ? 'Another teacher already has this employee number.' : loginIdTaken(ctx, str(d.employeeNo), accountId) ? 'Another account already uses this employee number as its sign-in ID.' : false),
     });
-    const vals = { name: str(d.name), email: str(d.email), phone: str(d.phone), employeeNo: str(d.employeeNo), joinedOn: d.joinedOn, status: d.status || 'active' };
+    const vals = { name: str(d.name), email: cleanEmail, phone: str(d.phone), employeeNo: str(d.employeeNo), joinedOn: d.joinedOn, status: d.status || 'active' };
     if (id) {
       const t = idx.teacherById(id);
       if (!t) throw notFound('Teacher');
