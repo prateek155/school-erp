@@ -12,9 +12,25 @@ class AuthService {
   FirebaseAuth? get _auth => firebaseEnabled ? FirebaseAuth.instance : null;
 
   Future<String?> currentIdToken({bool forceRefresh = false}) async {
-    final user = _auth?.currentUser;
+    final auth = _auth;
+    if (auth == null) return null;
+    var user = auth.currentUser;
+    if (user == null) {
+      try {
+        user = await auth.authStateChanges().first.timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => auth.currentUser,
+        );
+      } catch (_) {
+        user = auth.currentUser;
+      }
+    }
     if (user == null) return null;
-    return user.getIdToken(forceRefresh);
+    try {
+      return await user.getIdToken(forceRefresh);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Signs in via Firebase Auth (email/password) when Firebase is configured,

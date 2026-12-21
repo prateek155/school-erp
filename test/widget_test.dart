@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:kaksha_erp/app.dart';
+import 'package:kaksha_erp/core/format.dart';
 import 'package:kaksha_erp/core/portal_flavor.dart';
 import 'package:kaksha_erp/data/repositories/session_controller.dart';
 import 'package:kaksha_erp/data/services/api_client.dart';
@@ -156,5 +157,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Unassigned'), findsOneWidget);
+  });
+
+  testWidgets('KakshaApp renders non-blocking boot splash immediately before session restore finishes and formats UTC timestamps in local time', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService();
+    final api = ApiClient(baseUrl: 'http://127.0.0.1:8787');
+    final session = SessionController(
+      flavor: PortalFlavor.admin,
+      api: api,
+      auth: AuthService(api: api),
+      fcm: FcmService(api: api, storage: storage),
+      storage: storage,
+    );
+
+    await tester.pumpWidget(KakshaApp(session: session));
+    await tester.pump();
+    expect(find.text('Connecting to your workspace…'), findsOneWidget);
+
+    await session.init();
+    await tester.pumpAndSettle();
+    expect(find.text('School Administration — Sign in'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final utcFormatted = Formatting.fmtDateTime('2026-12-21T13:23:00.000Z');
+    expect(utcFormatted, isNot('—'));
+    expect(utcFormatted, contains('2026'));
   });
 }

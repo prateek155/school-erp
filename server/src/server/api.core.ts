@@ -143,6 +143,21 @@ function nextAdmissionNo(ctx: Ctx): string {
   return candidate;
 }
 
+export const MAX_PARENTS_PER_STUDENT = 3;
+
+function assertParentLimit(ctx: Ctx, studentId: ID, excludeGuardianId?: ID) {
+  const idx = getIndex(ctx);
+  const st = assertStudent(ctx, studentId);
+  const count = idx.guardiansForStudent(studentId).filter((g) => g.id !== excludeGuardianId).length;
+  if (count >= MAX_PARENTS_PER_STUDENT) {
+    throw new ApiError(
+      'invalid',
+      `${st.name} already has ${MAX_PARENTS_PER_STUDENT} paired parents/guardians. Unpair an existing one before adding another.`,
+      { studentIds: `Maximum ${MAX_PARENTS_PER_STUDENT} parents/guardians allowed per student.` },
+    );
+  }
+}
+
 async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
   const { db, school, user } = ctx;
   const idx = getIndex(ctx);
@@ -168,7 +183,10 @@ async function createStudent(ctx: Ctx, d: StudentInput): Promise<Student> {
     // Reuse an existing guardian in the same school if email or phone matches (siblings share a parent account).
     const existingGuardian = getIndex(ctx).guardianByContact(gEmail, gPhone);
     if (existingGuardian) {
-      if (!existingGuardian.studentIds.includes(st.id)) existingGuardian.studentIds.push(st.id);
+      if (!existingGuardian.studentIds.includes(st.id)) {
+        assertParentLimit(ctx, st.id, existingGuardian.id);
+        existingGuardian.studentIds.push(st.id);
+      }
     } else {
       const g = {
         id: nid(db, 'grd'),
@@ -1042,6 +1060,9 @@ export const core = {
       email: emailRule(d.email) || (str(d.email) && emailTakenGlobally(db, str(d.email), accountId) ? 'Another account already uses this email address.' : false),
       relation: need(d.relation, 'the relationship, such as Mother'),
     });
+    if (linkedIds) {
+      for (const sid of linkedIds) assertParentLimit(ctx, sid, id);
+    }
     if (id) {
       const g = idx.guardianById(id);
       if (!g) throw notFound('Guardian');
@@ -1068,8 +1089,11 @@ export const core = {
     const g = getIndex(ctx).guardianById(guardianId);
     if (!g) throw notFound('Guardian');
     const st = assertStudent(ctx, studentId);
+    if (linked && !g.studentIds.includes(studentId)) {
+      assertParentLimit(ctx, studentId, guardianId);
+    }
     g.studentIds = linked ? [...new Set([...g.studentIds, studentId])] : g.studentIds.filter((x) => x !== studentId);
-    log(db, user, 'school', school.id, linked ? 'Linked guardian to student' : 'Removed guardian link', `${g.name} ↔ ${st.name}`);
+    log(db, user, 'school', school.id, linked ? 'Linked guardian to student' : 'Unpaired guardian from student', `${g.name} ↔ ${st.name}`);
   }),
 
   // ── Teachers, classes, subjects, academic years ──

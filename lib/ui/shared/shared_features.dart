@@ -499,7 +499,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                       head: 'Actions',
                       cell: (s) => status != 'scheduled' && s['canEnter'] == true
                           ? OutlinedButton(
-                              onPressed: () => context.go('${widget.basePath}/${exam['id']}/marks/${c['classId']}/${s['id']}'),
+                              onPressed: () => context.go('${widget.basePath}/${exam['id']}/class/${c['classId']}/subject/${s['id']}'),
                               child: Text(status == 'published' ? 'View marks' : 'Enter marks'),
                             )
                           : const SizedBox.shrink(),
@@ -549,6 +549,15 @@ class _MarksSheetScreenState extends State<MarksSheetScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
+    _ctrls.clear();
+    super.dispose();
   }
 
   Future<void> _load() async {

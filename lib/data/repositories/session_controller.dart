@@ -70,30 +70,41 @@ class SessionController extends ChangeNotifier {
       };
 
   Future<void> init() async {
-    if (!kIsWeb) {
-      final savedUrl = await storage.readServerUrl();
-      if (savedUrl != null && savedUrl.isNotEmpty) {
-        api.setBaseUrl(savedUrl);
+    try {
+      if (!kIsWeb) {
+        final savedUrl = await storage.readServerUrl();
+        if (savedUrl != null && savedUrl.isNotEmpty) {
+          api.setBaseUrl(savedUrl);
+        }
       }
-    }
-    _kioskKey = await storage.readKioskKey();
-    if (auth.firebaseEnabled) {
-      final idToken = await auth.currentIdToken();
-      if (idToken != null) {
-        await _loadSession(idToken, viaFirebase: true);
+      _kioskKey = await storage.readKioskKey();
+      if (auth.firebaseEnabled) {
+        final idToken = await auth.currentIdToken();
+        if (idToken != null) {
+          await _loadSession(idToken, viaFirebase: true);
+          return;
+        }
+      }
+      final saved = await storage.readSessionToken();
+      if (saved != null && saved.isNotEmpty) {
+        await _loadSession(saved, viaFirebase: false);
         return;
       }
+    } catch (_) {
+      // Always finish initialization so the UI renders even if browser storage/auth hiccups.
+    } finally {
+      if (!_ready) {
+        _ready = true;
+        notifyListeners();
+      }
     }
-    final saved = await storage.readSessionToken();
-    if (saved != null && saved.isNotEmpty) {
-      await _loadSession(saved, viaFirebase: false);
-      return;
-    }
-    _ready = true;
-    notifyListeners();
   }
 
-  Future<void> _loadSession(String t, {required bool viaFirebase}) async {
+  Future<void> _loadSession(
+    String t, {
+    required bool viaFirebase,
+    bool preserveOnTransientError = false,
+  }) async {
     try {
       final json = await api.rpc('me', [t]) as Map<String, dynamic>;
       final data = MeData.fromJson(json);
@@ -119,12 +130,21 @@ class SessionController extends ChangeNotifier {
       notifyListeners();
       unawaited(fcm.initAndRegister(t));
     } catch (e) {
+      final isAuthFailure = e is ApiException &&
+          (e.code == 'unauthenticated' || e.code == 'forbidden' || e.code == 'suspended');
       if (e is ApiException && e.code == 'suspended') {
         _suspensionNotice = e.message;
       }
-      await storage.writeSessionToken(null);
-      _token = null;
-      _me = null;
+      if (preserveOnTransientError && !isAuthFailure && _me != null) {
+        _ready = true;
+        notifyListeners();
+        return;
+      }
+      if (isAuthFailure || !preserveOnTransientError) {
+        await storage.writeSessionToken(null);
+        _token = null;
+        _me = null;
+      }
       _ready = true;
       notifyListeners();
     }
@@ -141,11 +161,23 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<dynamic> call(String method, [List<dynamic> args = const []]) async {
-    final t = await freshToken();
-    final fullArgs = [t, ...args];
+    var t = await freshToken();
     try {
-      return await api.rpc(method, fullArgs, bearerToken: t);
+      return await api.rpc(method, [t, ...args], bearerToken: t);
     } on ApiException catch (e) {
+      if (e.code == 'unauthenticated' && auth.firebaseEnabled) {
+        final refreshed = await auth.currentIdToken(forceRefresh: true);
+        if (refreshed != null && refreshed.isNotEmpty) {
+          _token = refreshed;
+          t = refreshed;
+          try {
+            return await api.rpc(method, [t, ...args], bearerToken: t);
+          } on ApiException catch (retryErr) {
+            reportError(retryErr);
+            rethrow;
+          }
+        }
+      }
       reportError(e);
       rethrow;
     }
@@ -171,7 +203,7 @@ class SessionController extends ChangeNotifier {
     final t = auth.firebaseEnabled ? await auth.currentIdToken(forceRefresh: true) : await freshToken();
     if (t == null) return;
     _token = t;
-    await _loadSession(t, viaFirebase: auth.firebaseEnabled);
+    await _loadSession(t, viaFirebase: auth.firebaseEnabled, preserveOnTransientError: true);
   }
 
   Future<void> signOut() async {

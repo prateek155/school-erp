@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../core/config.dart';
@@ -27,27 +28,76 @@ class ApiClient {
     if (clean.isNotEmpty) _base = clean;
   }
 
+  static bool _isReadMethod(String method) {
+    if (method == 'me' ||
+        method == 'resolveSignInEmail' ||
+        method == 'firebaseSignIn' ||
+        method == 'reference' ||
+        method == 'getStudent' ||
+        method == 'examDetail' ||
+        method == 'marksSheet' ||
+        method == 'examResults' ||
+        method == 'reportCard' ||
+        method == 'studentAttendance' ||
+        method == 'studentInvoices' ||
+        method == 'timetable' ||
+        method == 'attendanceOverview' ||
+        method == 'attendanceRegister' ||
+        method == 'classRoster' ||
+        method == 'passwordResetTargets' ||
+        method == 'schoolAudit' ||
+        method == 'staffAttendanceReport' ||
+        method == 'myStaffAttendance') {
+      return true;
+    }
+    return method.startsWith('list') ||
+        method.startsWith('platform') && !method.contains('Set') && !method.contains('Broadcast') && !method.contains('Create') && !method.contains('Reset') ||
+        method.endsWith('Dashboard') ||
+        method.endsWith('Overview');
+  }
+
   Future<dynamic> rpc(String method, List<dynamic> args, {String? bearerToken}) async {
-    http.Response response;
-    try {
-      response = await _client
-          .post(
-            Uri.parse('$_base/api/rpc'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (bearerToken != null && bearerToken.isNotEmpty) 'Authorization': 'Bearer $bearerToken',
-            },
-            body: jsonEncode({'method': method, 'args': args}),
-          )
-          .timeout(const Duration(seconds: 25));
-    } catch (_) {
-      throw ApiException('invalid', 'Cannot reach the school server. Check that the API is running, then try again.');
+    final uri = Uri.parse('$_base/api/rpc');
+    final headers = {
+      'Content-Type': 'application/json',
+      if (bearerToken != null && bearerToken.isNotEmpty) 'Authorization': 'Bearer $bearerToken',
+    };
+    final body = jsonEncode({'method': method, 'args': args});
+
+    late http.Response response;
+    const maxAttempts = 3;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        response = await _client
+            .post(uri, headers: headers, body: body)
+            .timeout(const Duration(seconds: 25));
+        // Retry when a cloud proxy (e.g. Render cold start) responds 502/503/504 before Node handles the request.
+        if ((response.statusCode == 502 || response.statusCode == 503 || response.statusCode == 504) &&
+            attempt + 1 < maxAttempts) {
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          continue;
+        }
+        break;
+      } catch (e) {
+        final canRetry = attempt + 1 < maxAttempts && (e is! TimeoutException || _isReadMethod(method));
+        if (canRetry) {
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          continue;
+        }
+        throw ApiException(
+          'network',
+          'Cannot reach the school server. If the server was sleeping, wait a few seconds and try again.',
+        );
+      }
     }
 
     Map<String, dynamic>? reply;
     try {
       reply = jsonDecode(response.body) as Map<String, dynamic>?;
     } catch (_) {
+      if (response.statusCode >= 500) {
+        throw ApiException('network', 'School server is waking up (${response.statusCode}). Please try again in a moment.');
+      }
       throw ApiException('invalid', 'The school server returned an unreadable response (${response.statusCode}).');
     }
     if (reply == null) {

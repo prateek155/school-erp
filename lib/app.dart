@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -37,16 +38,16 @@ Future<void> bootKakshaApp({PortalFlavor? forcedFlavor}) async {
   final opts = AppConfig.firebaseOptions;
   if (opts != null && Firebase.apps.isEmpty) {
     try {
-      await Firebase.initializeApp(options: opts);
+      await Firebase.initializeApp(options: opts).timeout(const Duration(seconds: 6));
       if (!kIsWeb) {
         FirebaseMessaging.onBackgroundMessage(kakshaFcmBackgroundHandler);
       }
     } catch (_) {
-      // Fall back gracefully if native Firebase initialization throws without google-services.json
+      // Fall back gracefully if native Firebase initialization throws or times out
     }
   } else if (!kIsWeb && Firebase.apps.isEmpty && AppConfig.hasFirebaseConfig) {
     try {
-      await Firebase.initializeApp();
+      await Firebase.initializeApp().timeout(const Duration(seconds: 6));
       FirebaseMessaging.onBackgroundMessage(kakshaFcmBackgroundHandler);
     } catch (_) {}
   }
@@ -63,7 +64,8 @@ Future<void> bootKakshaApp({PortalFlavor? forcedFlavor}) async {
     fcm: fcm,
     storage: storage,
   );
-  await session.init();
+  // Start session restore concurrently so Flutter renders immediately instead of blocking on a white screen.
+  unawaited(session.init());
 
   runApp(KakshaApp(session: session));
 }
@@ -87,12 +89,19 @@ class _KakshaAppState extends State<KakshaApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp.router(
-      title: '${AppConfig.productName} · ${widget.session.flavor.shortLabel}',
-      debugShowCheckedModeBanner: false,
-      theme: buildKakshaTheme(),
-      routerConfig: _router,
-      builder: (context, child) => ToastOverlay(child: child ?? const SizedBox.shrink()),
+    return ListenableBuilder(
+      listenable: widget.session,
+      builder: (context, _) => MaterialApp.router(
+        title: '${AppConfig.productName} · ${widget.session.flavor.shortLabel}',
+        debugShowCheckedModeBanner: false,
+        theme: buildKakshaTheme(),
+        routerConfig: _router,
+        builder: (context, child) => ToastOverlay(
+          child: !widget.session.ready
+              ? _BootRestoreSplash(flavor: widget.session.flavor)
+              : (child ?? const SizedBox.shrink()),
+        ),
+      ),
     );
   }
 }
@@ -325,4 +334,53 @@ GoRouter _buildRouter(SessionController session) {
         ? portalShell(SessionController.portalOfRole(session.me!.user.role), state, NotFoundView(session: session))
         : LoginScreen(session: session),
   );
+}
+
+class _BootRestoreSplash extends StatelessWidget {
+  const _BootRestoreSplash({required this.flavor});
+  final PortalFlavor flavor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: KakshaColors.heroGradient),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  gradient: KakshaColors.accentGradient,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(Icons.school_rounded, color: Colors.white, size: 28),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                flavor.title,
+                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Connecting to your workspace…',
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+              ),
+              const SizedBox(height: 18),
+              const SizedBox(
+                width: 140,
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  backgroundColor: Color(0x26FFFFFF),
+                  color: Color(0xFF38BDF8),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

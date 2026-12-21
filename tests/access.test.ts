@@ -843,4 +843,84 @@ describe('session security', () => {
     expect((await api.resolveSignInEmail(sBlankUser.loginId, 'family')).email).toBe('asha.real@gmail.com');
     expect((await api.getStudent(admin, sBlank.id)).student.email).toBe('asha.real@gmail.com');
   });
+
+  it('enforces max 3 parents per student, allows unpairing, and supports custom module selection on school creation', async () => {
+    const owner = await login('usr_platform_1');
+    const customSchool = await api.createSchool(owner, {
+      name: 'Apex Public School',
+      code: 'APX',
+      city: 'Jaipur',
+      email: 'office@apexschool.example',
+      adminName: 'Apex Principal',
+      adminEmail: 'principal@apexschool.example',
+      plan: 'Starter',
+      status: 'active',
+      renewsOn: addDays(todayISO(), 90),
+      modules: ['attendance', 'fees'],
+    });
+    expect(customSchool.modules.sort()).toEqual(['attendance', 'core', 'fees']);
+
+    const admin = await login(userOf('GPS', 'admin').id);
+    const cls = db().classes.find((c) => c.schoolId === school('GPS').id)!;
+    const stu = await api.createStudent(admin, {
+      name: 'Kabir Malhotra',
+      dob: '2014-08-20',
+      gender: 'M',
+      classId: cls.id,
+      address: '45 Civil Lines',
+      guardianName: 'Parent One',
+      guardianRelation: 'Mother',
+      guardianPhone: '+91 90001 10001',
+      guardianEmail: 'p1.kabir@greenfield.test',
+    });
+
+    // Pair 2nd and 3rd parents cleanly.
+    const g2 = await api.saveGuardian(admin, {
+      name: 'Parent Two',
+      relation: 'Father',
+      phone: '+91 90001 10002',
+      email: 'p2.kabir@greenfield.test',
+      studentIds: [stu.id],
+    });
+    const g3 = await api.saveGuardian(admin, {
+      name: 'Parent Three',
+      relation: 'Guardian',
+      phone: '+91 90001 10003',
+      email: 'p3.kabir@greenfield.test',
+      studentIds: [stu.id],
+    });
+    expect(db().guardians.filter((g) => g.studentIds.includes(stu.id))).toHaveLength(3);
+
+    // 4th parent must be rejected via both saveGuardian and linkGuardian.
+    expect(await code(api.saveGuardian(admin, {
+      name: 'Parent Four',
+      relation: 'Uncle',
+      phone: '+91 90001 10004',
+      email: 'p4.kabir@greenfield.test',
+      studentIds: [stu.id],
+    }))).toBe('invalid');
+    const g4 = await api.saveGuardian(admin, {
+      name: 'Parent Four Standalone',
+      relation: 'Uncle',
+      phone: '+91 90001 10005',
+      email: 'p4b.kabir@greenfield.test',
+      studentIds: [],
+    });
+    expect(await code(api.linkGuardian(admin, g4.id, stu.id, true))).toBe('invalid');
+
+    // Editing an existing paired parent (g2) must still succeed.
+    await api.saveGuardian(admin, {
+      name: 'Parent Two Updated',
+      relation: 'Father',
+      phone: '+91 90001 10002',
+      email: 'p2.kabir@greenfield.test',
+      studentIds: [stu.id],
+    }, g2.id);
+
+    // Unpair g3 -> now only 2 parents paired -> g4 can be paired cleanly.
+    await api.linkGuardian(admin, g3.id, stu.id, false);
+    expect(db().guardians.filter((g) => g.studentIds.includes(stu.id))).toHaveLength(2);
+    await api.linkGuardian(admin, g4.id, stu.id, true);
+    expect(db().guardians.filter((g) => g.studentIds.includes(stu.id))).toHaveLength(3);
+  });
 });

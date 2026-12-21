@@ -356,6 +356,10 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
   }
 
   Future<void> _linkExistingGuardian(Map<String, dynamic> st, List<Map<String, dynamic>> currentGuardians) async {
+    if (currentGuardians.length >= 3) {
+      appToast.warning('Maximum 3 parents/guardians can be paired to a student. Unpair one first.');
+      return;
+    }
     final linkedIds = {for (final g in currentGuardians) g['id'] as String};
     final candidates = _allGuardians.where((g) => !linkedIds.contains(g['id'])).toList();
     if (candidates.isEmpty) {
@@ -364,9 +368,10 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
     }
     await showFormDialog(
       context,
-      title: 'Link existing guardian',
+      title: 'Pair existing parent / guardian',
+      intro: 'Paired: ${currentGuardians.length}/3 parents for ${st['name']}.',
       initial: {'guardianId': candidates.first['id']},
-      submitLabel: 'Link guardian',
+      submitLabel: 'Pair parent',
       fields: [
         FormFieldSpec(
           name: 'guardianId',
@@ -448,33 +453,41 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
             ),
             const SizedBox(height: 16),
             PanelCard(
-              title: 'Guardians',
+              title: 'Parents & guardians (${guardians.length}/3 paired)',
               actions: [
-                OutlinedButton(onPressed: () => _linkExistingGuardian(s, guardians), child: const Text('Link existing')),
+                OutlinedButton(
+                  onPressed: guardians.length >= 3
+                      ? () => appToast.warning('Maximum 3 parents/guardians paired. Unpair one first.')
+                      : () => _linkExistingGuardian(s, guardians),
+                  child: const Text('Pair existing'),
+                ),
                 FilledButton(
-                  onPressed: () => showFormDialog(
-                    context,
-                    title: 'Add guardian',
-                    initial: {'relation': 'Father'},
-                    fields: const [
-                      FormFieldSpec(name: 'name', label: 'Name', requiredField: true),
-                      FormFieldSpec(name: 'relation', label: 'Relation', requiredField: true),
-                      FormFieldSpec(name: 'phone', label: 'Phone', type: FieldType.phone, requiredField: true),
-                      FormFieldSpec(name: 'email', label: 'Email', type: FieldType.email),
-                    ],
-                    onSubmit: (v) async {
-                      await widget.session.call('saveGuardian', [{...v, 'studentId': s['id']}]);
-                      appToast.success('Guardian added and linked');
-                      await _load();
-                    },
-                  ),
-                  child: const Text('New guardian'),
+                  onPressed: guardians.length >= 3
+                      ? () => appToast.warning('Maximum 3 parents/guardians paired. Unpair one first.')
+                      : () => showFormDialog(
+                            context,
+                            title: 'Add & pair parent / guardian',
+                            intro: 'Paired: ${guardians.length}/3 parents for ${s['name']}.',
+                            initial: {'relation': 'Father'},
+                            fields: const [
+                              FormFieldSpec(name: 'name', label: 'Name', requiredField: true),
+                              FormFieldSpec(name: 'relation', label: 'Relation', requiredField: true),
+                              FormFieldSpec(name: 'phone', label: 'Phone', type: FieldType.phone, requiredField: true),
+                              FormFieldSpec(name: 'email', label: 'Email', type: FieldType.email),
+                            ],
+                            onSubmit: (v) async {
+                              await widget.session.call('saveGuardian', [{...v, 'studentId': s['id']}]);
+                              appToast.success('Guardian added and paired');
+                              await _load();
+                            },
+                          ),
+                  child: const Text('New parent'),
                 ),
               ],
               flush: true,
               child: ResponsiveTable<Map<String, dynamic>>(
                 rows: guardians,
-                empty: const EmptyState(title: 'No guardians linked', subtitle: 'Link or create a guardian for this student.'),
+                empty: const EmptyState(title: 'No parents paired yet', subtitle: 'Pair up to 3 parents or guardians with this student.'),
                 cols: [
                   TableCol(head: 'Name', lead: true, cell: (g) => Text(g['name'] as String? ?? '')),
                   TableCol(head: 'Relation', cell: (g) => Text(g['relation'] as String? ?? '')),
@@ -485,17 +498,17 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
                     cell: (g) => TextButton(
                       onPressed: () => showConfirmDialog(
                         context,
-                        title: 'Unlink guardian?',
-                        message: 'Unlink ${g['name']} from ${s['name']}?',
-                        confirmLabel: 'Unlink',
+                        title: 'Unpair parent / guardian?',
+                        message: 'Unpair ${g['name']} from ${s['name']}?',
+                        confirmLabel: 'Unpair',
                         danger: true,
                         onConfirm: () async {
                           await widget.session.call('linkGuardian', [g['id'], s['id'], false]);
-                          appToast.success('Guardian unlinked');
+                          appToast.success('Parent unpaired');
                           await _load();
                         },
                       ),
-                      child: const Text('Unlink'),
+                      child: const Text('Unpair', style: TextStyle(color: KakshaColors.bad)),
                     ),
                   ),
                 ],
@@ -633,13 +646,47 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
     }
   }
 
-  List<FieldOption> get _studentOptions => [
-        for (final s in _students)
-          FieldOption(
-            value: s['id'] as String,
-            label: '${s['name']} · ${s['classLabel'] ?? ''} (${s['admissionNo'] ?? ''})',
-          ),
-      ];
+  Map<String, int> get _pairedParentCounts {
+    final counts = <String, int>{};
+    for (final row in _rows) {
+      for (final c in ((row['children'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>()) {
+        final sid = c['id'] as String?;
+        if (sid != null) counts[sid] = (counts[sid] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  List<FieldOption> _studentOptionsFor(Set<String> alreadyPairedToThisGuardian) {
+    final counts = _pairedParentCounts;
+    return [
+      for (final s in _students)
+        () {
+          final sid = s['id'] as String;
+          final c = counts[sid] ?? 0;
+          final atLimit = c >= 3 && !alreadyPairedToThisGuardian.contains(sid);
+          return FieldOption(
+            value: sid,
+            label: '${s['name']} · ${s['classLabel'] ?? ''} ($c/3 parents${atLimit ? ' · Full' : ''})',
+          );
+        }(),
+    ];
+  }
+
+  Future<void> _unpairChild(Map<String, dynamic> g, Map<String, dynamic> child) async {
+    await showConfirmDialog(
+      context,
+      title: 'Unpair student?',
+      message: 'Unpair ${child['name']} from ${g['name']}? ${g['name']} will immediately lose access to this student’s records.',
+      confirmLabel: 'Unpair',
+      danger: true,
+      onConfirm: () async {
+        await widget.session.call('linkGuardian', [g['id'], child['id'], false]);
+        appToast.success('Unpaired ${child['name']} from ${g['name']}');
+        await _load();
+      },
+    );
+  }
 
   Future<void> _editGuardian([Map<String, dynamic>? g]) async {
     final existingIds = [
@@ -649,7 +696,7 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
     await showFormDialog(
       context,
       title: g == null ? 'Add guardian & pair children' : 'Edit guardian & paired children',
-      intro: 'Pair this parent/guardian with their student(s) so their Family portal strictly shows only linked children.',
+      intro: 'Pair this parent/guardian with their student(s) (max 3 parents per student) so their Family portal strictly shows only linked children.',
       initial: {
         'name': g?['name'] ?? '',
         'relation': g?['relation'] ?? 'Parent',
@@ -664,12 +711,12 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
         const FormFieldSpec(name: 'email', label: 'Email', type: FieldType.email),
         FormFieldSpec(
           name: 'studentIds',
-          label: 'Paired students (children)',
+          label: 'Paired students (max 3 parents per student)',
           type: FieldType.multiCheck,
-          options: _studentOptions,
+          options: _studentOptionsFor(existingIds.toSet()),
           hint: _students.isEmpty
               ? 'Add students first to pair them with this parent.'
-              : 'Select one or more students linked to this parent account.',
+              : 'Select up to 3 parents per student; uncheck any student to unpair them.',
         ),
       ],
       onSubmit: (v) async {
@@ -687,8 +734,8 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
     ];
     await showFormDialog(
       context,
-      title: 'Pair children · ${g['name'] ?? ''}',
-      intro: 'Choose which enrolled students belong to ${g['name'] ?? 'this parent'}. Only paired children are visible on their login.',
+      title: 'Pair / unpair children · ${g['name'] ?? ''}',
+      intro: 'Select students to pair or uncheck to unpair (limit: 3 parents/guardians per student).',
       submitLabel: 'Save pairing',
       initial: {'studentIds': existingIds},
       fields: [
@@ -696,7 +743,7 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
           name: 'studentIds',
           label: 'Students',
           type: FieldType.multiCheck,
-          options: _studentOptions,
+          options: _studentOptionsFor(existingIds.toSet()),
           hint: _students.isEmpty ? 'No enrolled students yet.' : null,
         ),
       ],
@@ -768,9 +815,12 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
                       runSpacing: 4,
                       children: [
                         for (final k in kids)
-                          ActionChip(
+                          InputChip(
                             label: Text('${k['name']} (${k['classLabel'] ?? ''})'),
                             onPressed: () => context.go('/admin/students/${k['id']}'),
+                            deleteIcon: const Icon(Icons.close, size: 15),
+                            deleteButtonTooltipMessage: 'Unpair from ${g['name']}',
+                            onDeleted: () => _unpairChild(g, k),
                           ),
                       ],
                     );

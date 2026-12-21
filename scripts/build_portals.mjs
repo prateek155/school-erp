@@ -25,7 +25,7 @@ const PORTALS = [
 
 for (const p of PORTALS) {
   console.log(`\n=== Building Flutter Web portal: ${p.name} (${p.target}) ===`);
-  const cmdArgs = ['build', 'web', '-t', p.target, '--release'];
+  const cmdArgs = ['build', 'web', '-t', p.target, '--release', '--no-web-resources-cdn'];
   if (apiArg) cmdArgs.push(`--dart-define=API_URL=${apiArg}`);
   if (existsSync('dart_defines.local.json')) cmdArgs.push('--dart-define-from-file=dart_defines.local.json');
 
