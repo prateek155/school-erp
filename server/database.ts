@@ -286,7 +286,7 @@ async function upsertRows(
     const values = chunk.map((r, i) => {
       const base = i * 4;
       params.push(r.id, r.schoolId ?? null, r.position, JSON.stringify(r.data));
-      return `($${base + 1}, ${base + 2}, ${base + 3}, ${base + 4}::jsonb)`;
+      return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}::jsonb)`;
     });
     await client.query(
       `INSERT INTO ${table} (id, school_id, position, data) VALUES ${values.join(', ')}
@@ -305,7 +305,7 @@ async function upsertSessions(client: PoolClient, rows: { token: string; userId:
     const values = chunk.map((r, i) => {
       const base = i * 4;
       params.push(r.token, r.userId, r.createdAt, r.lastSeenAt);
-      return `($${base + 1}, ${base + 2}, ${base + 3}::timestamptz, ${base + 4}::timestamptz)`;
+      return `($${base + 1}, $${base + 2}, $${base + 3}::timestamptz, $${base + 4}::timestamptz)`;
     });
     await client.query(
       `INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES ${values.join(', ')}

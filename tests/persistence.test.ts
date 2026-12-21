@@ -345,10 +345,13 @@ describe('row-level SQL persistence', () => {
     const joined = sqls.join('\n');
     expect(joined).not.toMatch(/\bguardians\b/);
     expect(joined).not.toMatch(/\binvoices\b/);
-    // Upsert omitted duplicate row count: one multi-row INSERT for 2 rows.
+    // Upsert omitted duplicate row count: one multi-row INSERT for 2 rows with valid $1..$N placeholders.
     const insertStudents = pool.queries.find((q) => /INSERT INTO students/.test(q.sql))!;
+    expect(insertStudents.sql).toContain('($1, $2, $3, $4::jsonb), ($5, $6, $7, $8::jsonb)');
     expect(insertStudents.params).toContain('stu_1');
     expect(insertStudents.params).toContain('stu_2');
+    const insertSessions = pool.queries.find((q) => /INSERT INTO sessions/.test(q.sql))!;
+    expect(insertSessions.sql).toContain('($1, $2, $3::timestamptz, $4::timestamptz)');
   });
 
   it('rolls back a failed change batch and propagates the database error', async () => {
