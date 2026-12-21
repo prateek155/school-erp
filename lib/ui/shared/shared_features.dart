@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -909,139 +910,226 @@ class NoticesPanel extends StatefulWidget {
 
 class _NoticesPanelState extends State<NoticesPanel> {
   List<Map<String, dynamic>>? _rows;
+  List<Map<String, dynamic>> _platformRows = const [];
   List<FieldOption> _classes = const [];
   bool _loading = true;
   Object? _error;
+  int _lastPushSerial = 0;
+  Timer? _liveTimer;
 
   @override
   void initState() {
     super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _load(silent: true);
+    });
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _load(silent: true);
+    }
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final res = await widget.session.call('listAnnouncements', [if (widget.studentId != null) widget.studentId]) as List<dynamic>;
-      if (widget.manage) {
-        final ref = await widget.session.call('reference') as Map<String, dynamic>;
+      final futures = <Future<dynamic>>[
+        widget.session.call('listAnnouncements', [if (widget.studentId != null) widget.studentId]),
+        widget.session.call('listPlatformNotices'),
+      ];
+      if (widget.manage && _classes.isEmpty) {
+        futures.add(widget.session.call('reference'));
+      }
+      final results = await Future.wait(futures);
+      if (futures.length > 2) {
+        final ref = results[2] as Map<String, dynamic>;
         _classes = ((ref['classes'] as List<dynamic>?) ?? [])
             .map((c) => FieldOption(value: c['id'] as String, label: c['label'] as String))
             .toList();
       }
       if (!mounted) return;
       setState(() {
-        _rows = res.cast<Map<String, dynamic>>();
+        _rows = (results[0] as List<dynamic>).cast<Map<String, dynamic>>();
+        _platformRows = (results[1] as List<dynamic>).cast<Map<String, dynamic>>();
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
+      if (!silent) {
+        setState(() {
+          _error = e;
+          _loading = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return PanelCard(
-      flush: true,
-      title: widget.manage ? 'Published notices' : null,
-      actions: [
-        if (widget.manage)
-          FilledButton.icon(
-            onPressed: () => showFormDialog(
-              context,
-              title: 'Publish notice',
-              submitLabel: 'Publish & notify',
-              initial: {'title': '', 'body': '', 'audience': 'everyone', 'classId': ''},
-              fields: [
-                const FormFieldSpec(name: 'title', label: 'Title', requiredField: true),
-                const FormFieldSpec(name: 'body', label: 'Notice text', type: FieldType.textarea, requiredField: true),
-                FormFieldSpec(
-                  name: 'audience',
-                  label: 'Who should see it',
-                  type: FieldType.select,
-                  requiredField: true,
-                  options: _audiences.entries.map((e) => FieldOption(value: e.key, label: e.value)).toList(),
-                ),
-                FormFieldSpec(
-                  name: 'classId',
-                  label: 'Limit to one class',
-                  type: FieldType.select,
-                  options: _classes,
-                  hint: 'Leave empty for the whole school.',
-                ),
-              ],
-              onSubmit: (v) async {
-                await widget.session.call('saveAnnouncement', [v]);
-                appToast.success('Notice published & FCM alerts dispatched');
-                await _load();
-              },
-            ),
-            icon: const Icon(Icons.campaign_outlined, size: 16),
-            label: const Text('Publish notice'),
-          ),
-      ],
-      child: AsyncPanel<List<Map<String, dynamic>>>(
-        loading: _loading,
-        error: _error,
-        data: _rows,
-        onRetry: _load,
-        builder: (rows) => rows.isEmpty
-            ? EmptyState(title: 'No notices yet', subtitle: widget.manage ? 'Publish a notice to alert staff or families.' : 'School notices appear here.')
-            : Column(
-                children: [
-                  for (final n in rows)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: KakshaColors.ruleSoft))),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(n['title'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${Formatting.fmtDateTime(n['createdAt'] as String?)}, from ${n['createdBy']}'
-                                  '${widget.manage ? ' · For ${_audiences[n['audience']] ?? n['audience']}${(n['classLabel'] as String?)?.isNotEmpty == true ? ', ${n['classLabel']}' : ''}' : ''}',
-                                  style: const TextStyle(color: KakshaColors.muted, fontSize: 12.5),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(n['body'] as String),
-                              ],
-                            ),
-                          ),
-                          if (widget.manage)
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad),
-                              onPressed: () => showConfirmDialog(
-                                context,
-                                title: 'Remove this notice?',
-                                message: '“${n['title']}” will no longer be shown to anyone.',
-                                confirmLabel: 'Remove notice',
-                                danger: true,
-                                onConfirm: () async {
-                                  await widget.session.call('deleteAnnouncement', [n['id']]);
-                                  appToast.success('Notice removed');
-                                  await _load();
-                                },
-                              ),
-                              child: const Text('Remove'),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_platformRows.isNotEmpty) ...[
+          PanelCard(
+            flush: true,
+            title: 'Platform announcements (${_platformRows.length})',
+            actions: [
+              OutlinedButton.icon(
+                onPressed: () => _load(),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Refresh'),
               ),
-      ),
+            ],
+            child: Column(
+              children: [
+                for (final b in _platformRows)
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: KakshaColors.ruleSoft))),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                            const StatusBadge(value: 'platform', labelOverride: 'Platform'),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${Formatting.fmtDateTime(b['createdAt'] as String?)}, from ${b['createdBy'] ?? 'Platform Owner'}',
+                          style: const TextStyle(color: KakshaColors.muted, fontSize: 12.5),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(b['body'] as String? ?? ''),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        PanelCard(
+          flush: true,
+          title: widget.manage ? 'Published notices' : 'School notices',
+          actions: [
+            if (_platformRows.isEmpty)
+              OutlinedButton.icon(
+                onPressed: () => _load(),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Refresh'),
+              ),
+            if (widget.manage)
+              FilledButton.icon(
+                onPressed: () => showFormDialog(
+                  context,
+                  title: 'Publish notice',
+                  submitLabel: 'Publish & notify',
+                  initial: {'title': '', 'body': '', 'audience': 'everyone', 'classId': ''},
+                  fields: [
+                    const FormFieldSpec(name: 'title', label: 'Title', requiredField: true),
+                    const FormFieldSpec(name: 'body', label: 'Notice text', type: FieldType.textarea, requiredField: true),
+                    FormFieldSpec(
+                      name: 'audience',
+                      label: 'Who should see it',
+                      type: FieldType.select,
+                      requiredField: true,
+                      options: _audiences.entries.map((e) => FieldOption(value: e.key, label: e.value)).toList(),
+                    ),
+                    FormFieldSpec(
+                      name: 'classId',
+                      label: 'Limit to one class',
+                      type: FieldType.select,
+                      options: _classes,
+                      hint: 'Leave empty for the whole school.',
+                    ),
+                  ],
+                  onSubmit: (v) async {
+                    await widget.session.call('saveAnnouncement', [v]);
+                    appToast.success('Notice published & FCM alerts dispatched');
+                    await _load();
+                  },
+                ),
+                icon: const Icon(Icons.campaign_outlined, size: 16),
+                label: const Text('Publish notice'),
+              ),
+          ],
+          child: AsyncPanel<List<Map<String, dynamic>>>(
+            loading: _loading,
+            error: _error,
+            data: _rows,
+            onRetry: _load,
+            builder: (rows) => rows.isEmpty
+                ? EmptyState(title: 'No notices yet', subtitle: widget.manage ? 'Publish a notice to alert staff or families.' : 'School notices appear here.')
+                : Column(
+                    children: [
+                      for (final n in rows)
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: KakshaColors.ruleSoft))),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(n['title'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${Formatting.fmtDateTime(n['createdAt'] as String?)}, from ${n['createdBy']}'
+                                      '${widget.manage ? ' · For ${_audiences[n['audience']] ?? n['audience']}${(n['classLabel'] as String?)?.isNotEmpty == true ? ', ${n['classLabel']}' : ''}' : ''}',
+                                      style: const TextStyle(color: KakshaColors.muted, fontSize: 12.5),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(n['body'] as String),
+                                  ],
+                                ),
+                              ),
+                              if (widget.manage)
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad),
+                                  onPressed: () => showConfirmDialog(
+                                    context,
+                                    title: 'Remove this notice?',
+                                    message: '“${n['title']}” will no longer be shown to anyone.',
+                                    confirmLabel: 'Remove notice',
+                                    danger: true,
+                                    onConfirm: () async {
+                                      await widget.session.call('deleteAnnouncement', [n['id']]);
+                                      appToast.success('Notice removed');
+                                      await _load();
+                                    },
+                                  ),
+                                  child: const Text('Remove'),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1234,37 +1322,64 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
   List<Map<String, dynamic>>? _rows;
   bool _loading = true;
   Object? _error;
+  int _lastPushSerial = 0;
+  Timer? _liveTimer;
 
   @override
   void initState() {
     super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _load(silent: true);
+    });
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _load(silent: true);
+    }
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final res = await widget.session.call('listThreads') as List<dynamic>;
       if (!mounted) return;
       setState(() {
         _rows = res.cast<Map<String, dynamic>>();
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
+      if (!silent) {
+        setState(() {
+          _error = e;
+          _loading = false;
+        });
+      }
     }
   }
 
   Future<void> _openThread(Map<String, dynamic> initial) async {
     var current = initial;
     final replyCtrl = TextEditingController();
+    final isStaff = widget.session.me?.user.role == 'admin' || widget.session.me?.user.role == 'teacher';
     await showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -1301,7 +1416,7 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('${m['userId'] == myId ? 'You' : m['by']}, ${Formatting.fmtDateTime(m['at'] as String?)}',
+                              Text('${m['userId'] == myId ? 'You' : '${m['by']} (${m['byRole'] ?? ''})'}, ${Formatting.fmtDateTime(m['at'] as String?)}',
                                   style: const TextStyle(color: KakshaColors.muted, fontSize: 12)),
                               const SizedBox(height: 2),
                               Text(m['body'] as String),
@@ -1319,26 +1434,31 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
                 ),
               ),
               actions: [
+                if (isStaff || current['status'] == 'closed')
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            setState(() => busy = true);
+                            try {
+                              final nextStatus = current['status'] == 'open' ? 'closed' : 'open';
+                              final updated = await widget.session.call('setThreadStatus', [current['id'], nextStatus]) as Map<String, dynamic>;
+                              appToast.success(nextStatus == 'closed' ? 'Request marked closed' : 'Request reopened');
+                              setState(() {
+                                current = updated;
+                                busy = false;
+                              });
+                              await _load();
+                            } catch (e) {
+                              appToast.error(e.toString());
+                              setState(() => busy = false);
+                            }
+                          },
+                    child: Text(current['status'] == 'open' ? 'Mark closed' : 'Reopen'),
+                  ),
                 OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          setState(() => busy = true);
-                          try {
-                            final nextStatus = current['status'] == 'open' ? 'closed' : 'open';
-                            final updated = await widget.session.call('setThreadStatus', [current['id'], nextStatus]) as Map<String, dynamic>;
-                            appToast.success(nextStatus == 'closed' ? 'Conversation closed' : 'Conversation reopened');
-                            setState(() {
-                              current = updated;
-                              busy = false;
-                            });
-                            await _load();
-                          } catch (e) {
-                            appToast.error(e.toString());
-                            setState(() => busy = false);
-                          }
-                        },
-                  child: Text(current['status'] == 'open' ? 'Mark closed' : 'Reopen'),
+                  onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+                  child: const Text('Close'),
                 ),
                 FilledButton(
                   onPressed: busy
@@ -1376,10 +1496,16 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
   @override
   Widget build(BuildContext context) {
     final role = widget.session.me?.user.role;
+    final isFamily = role == 'parent' || role == 'student';
     return PanelCard(
       flush: true,
-      title: 'Conversations',
+      title: 'Conversations & requests',
       actions: [
+        OutlinedButton.icon(
+          onPressed: () => _load(),
+          icon: const Icon(Icons.refresh, size: 16),
+          label: const Text('Refresh'),
+        ),
         FilledButton(
           onPressed: widget.students.isEmpty
               ? null
@@ -1389,22 +1515,22 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
                     submitLabel: 'Send',
                     initial: {
                       'studentId': widget.students.length == 1 ? widget.students.first.value : '',
-                      'to': 'class_teacher',
+                      'to': isFamily ? 'office' : 'class_teacher',
                       'category': 'general',
                       'subject': '',
                       'body': '',
                     },
                     fields: [
                       FormFieldSpec(name: 'studentId', label: role == 'parent' ? 'Which child is this about' : 'Student', type: FieldType.select, requiredField: true, options: widget.students),
-                      if (role == 'parent')
+                      if (isFamily)
                         const FormFieldSpec(
                           name: 'to',
                           label: 'Send to',
                           type: FieldType.select,
                           requiredField: true,
                           options: [
+                            FieldOption(value: 'office', label: 'School office (Admin)'),
                             FieldOption(value: 'class_teacher', label: 'Class teacher'),
-                            FieldOption(value: 'office', label: 'School office'),
                           ],
                         ),
                       const FormFieldSpec(
@@ -1424,7 +1550,7 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
                     ],
                     onSubmit: (v) async {
                       await widget.session.call('createThread', [v]);
-                      appToast.success('Message sent');
+                      appToast.success('Request sent');
                       await _load();
                     },
                   ),
@@ -1441,18 +1567,25 @@ class _ThreadsPanelState extends State<ThreadsPanel> {
             : Column(
                 children: [
                   for (final t in rows)
-                    ListTile(
-                      onTap: () => _openThread(t),
-                      title: Row(
-                        children: [
-                          Expanded(child: Text(t['subject'] as String, style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w700))),
-                          StatusBadge(value: t['status'] as String),
-                        ],
-                      ),
-                      subtitle: Text(
-                        '${t['category']} · ${t['studentName']} (${t['classLabel']}) · ${t['to'] == 'office' ? 'School office' : 'Class teacher'} · Last ${Formatting.fmtDateTime(t['lastAt'] as String?)}',
-                      ),
-                    ),
+                    Builder(builder: (_) {
+                      final msgs = ((t['messages'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+                      final last = msgs.isNotEmpty ? msgs.last : null;
+                      final preview = last != null ? '\nLatest (${last['by'] ?? ''}): ${last['body'] ?? ''}' : '';
+                      return ListTile(
+                        onTap: () => _openThread(t),
+                        title: Row(
+                          children: [
+                            Expanded(child: Text(t['subject'] as String, style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w700))),
+                            StatusBadge(value: t['status'] as String),
+                          ],
+                        ),
+                        subtitle: Text(
+                          '${t['category']} · ${t['studentName']} (${t['classLabel']}) · ${t['to'] == 'office' ? 'School office' : 'Class teacher'} · ${Formatting.fmtDateTime(t['lastAt'] as String?)}$preview',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }),
                 ],
               ),
       ),

@@ -5,6 +5,7 @@ import { ANY, ApiError, assertCanMarkAttendance, assertClass, assertStudent, ass
 import { firebaseHooks } from './hooks';
 import { getIndex } from './queryIndex';
 import { check, countMarks, gradeFor, invoiceView, label, log, need, nid, read, run, str } from './util';
+import { broadcastVisibleTo } from './api.core';
 
 const MARKS: AttendanceMark[] = ['present', 'absent', 'late', 'leave'];
 const enrolled = (ctx: Ctx, classId: ID) => getIndex(ctx).enrolledByClassId(classId);
@@ -134,6 +135,7 @@ function threadVisible(ctx: Ctx, t: Thread) {
     return !!cls && (cls.classTeacherId === user.teacherId || !!user.extraClassIds?.includes(cls.id));
   }
   if (user.role === 'parent') return idx.scopeStudentIds(user).has(t.studentId);
+  if (user.role === 'student') return !!user.studentId && t.studentId === user.studentId;
   return false;
 }
 function threadView(ctx: Ctx, t: Thread) {
@@ -670,14 +672,14 @@ export const modules = {
     log(db, user, 'school', school.id, 'Removed notice', a.title);
   }),
 
-  // ── Requests and messages between families and the school ──
+  // ── Requests and messages between families, students, and the school ──
   listThreads: (token: string | null) => read(async () => {
-    const ctx = await authorize(token, ['admin', 'teacher', 'parent'], 'communication');
+    const ctx = await authorize(token, ANY, 'communication');
     return getIndex(ctx).threads.filter((t) => threadVisible(ctx, t)).map((t) => threadView(ctx, t)).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   }),
 
   createThread: (token: string | null, d: { studentId: ID; subject: string; category: Thread['category']; to: Thread['to']; body: string }) => run(async () => {
-    const ctx = await authorize(token, ['admin', 'teacher', 'parent'], 'communication');
+    const ctx = await authorize(token, ANY, 'communication');
     const { db, user, school } = ctx;
     check({ studentId: d.studentId ? false : 'Choose the student this is about.', subject: need(d.subject, 'a subject'), body: need(d.body, 'your message') });
     const st = assertStudent(ctx, d.studentId);
@@ -687,7 +689,7 @@ export const modules = {
 
     const idx = getIndex(ctx);
     const recipients = new Set<ID>();
-    if (user.role === 'parent') {
+    if (user.role === 'parent' || user.role === 'student') {
       schoolAdminUserIds(ctx).forEach((id) => recipients.add(id));
       if (to === 'class_teacher') {
         const cls = idx.classById(st.classId);
@@ -695,12 +697,12 @@ export const modules = {
         if (ctUser) recipients.add(ctUser.id);
       }
     } else {
-      familyUserIdsForStudents(ctx, [st.id], false, true).forEach((id) => recipients.add(id));
+      familyUserIdsForStudents(ctx, [st.id], true, true).forEach((id) => recipients.add(id));
     }
     recipients.delete(user.id);
     firebaseHooks.push({
       userIds: [...recipients],
-      title: `New message: ${t.subject}`,
+      title: `New request: ${t.subject}`,
       body: `${user.name}: ${str(d.body).slice(0, 120)}`,
       data: { type: 'thread', threadId: t.id },
     });
@@ -709,7 +711,7 @@ export const modules = {
   }),
 
   replyThread: (token: string | null, id: ID, body: string) => run(async () => {
-    const ctx = await authorize(token, ['admin', 'teacher', 'parent'], 'communication');
+    const ctx = await authorize(token, ANY, 'communication');
     const { user } = ctx;
     const idx = getIndex(ctx);
     const t = idx.threads.find((x) => x.id === id);
@@ -719,14 +721,14 @@ export const modules = {
     t.status = 'open';
 
     const recipients = new Set<ID>();
-    if (user.role === 'parent') {
+    if (user.role === 'parent' || user.role === 'student') {
       schoolAdminUserIds(ctx).forEach((uid) => recipients.add(uid));
       const st = getIndex(ctx).studentById(t.studentId);
       const cls = st ? getIndex(ctx).classById(st.classId) : undefined;
       const ctUser = cls?.classTeacherId ? getIndex(ctx).usersForTeacher(cls.classTeacherId).find((u) => u.active) : undefined;
       if (ctUser && t.to === 'class_teacher') recipients.add(ctUser.id);
     } else {
-      familyUserIdsForStudents(ctx, [t.studentId], false, true).forEach((uid) => recipients.add(uid));
+      familyUserIdsForStudents(ctx, [t.studentId], true, true).forEach((uid) => recipients.add(uid));
     }
     recipients.delete(user.id);
     firebaseHooks.push({
@@ -740,10 +742,19 @@ export const modules = {
   }),
 
   setThreadStatus: (token: string | null, id: ID, status: Thread['status']) => run(async () => {
-    const ctx = await authorize(token, ['admin', 'teacher', 'parent'], 'communication');
+    const ctx = await authorize(token, ANY, 'communication');
     const t = getIndex(ctx).threads.find((x) => x.id === id);
     if (!t || !threadVisible(ctx, t)) throw notFound('Conversation');
     t.status = status;
+    if (ctx.user.role === 'admin' || ctx.user.role === 'teacher') {
+      const recipients = familyUserIdsForStudents(ctx, [t.studentId], true, true).filter((uid) => uid !== ctx.user.id);
+      firebaseHooks.push({
+        userIds: recipients,
+        title: `Request ${status}: ${t.subject}`,
+        body: `${ctx.user.name} marked your request as ${status}.`,
+        data: { type: 'thread_status', threadId: t.id, status },
+      });
+    }
     return threadView(ctx, t);
   }),
 
@@ -836,6 +847,7 @@ export const modules = {
       exams: on('exams') ? idx.exams.filter((e) => examVisible(ctx, e, mine) && e.end >= today).sort((a, b) => a.start.localeCompare(b.start)) : null,
       events: idx.events.filter((e) => e.calendar === 'teacher' && e.date >= today && e.date <= addDays(today, 30) && (e.type !== 'exam' || on('exams'))).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4),
       notices: on('communication') ? noticesFor(ctx).slice(0, 3) : null,
+      platformNotices: ctx.db.platformBroadcasts.filter((b) => broadcastVisibleTo(b, user)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5),
       saved: [
         ...(on('attendance') ? idx.attendance.filter((a) => a.takenBy === user.name && mine.has(a.classId)).map((a) => ({ at: a.updatedAt, text: `Attendance saved for ${label(classOf(ctx, a.classId))} · ${subjectName(ctx, a.subjectId)}`, date: a.date })) : []),
         ...(on('homework') ? idx.homework.filter((h) => h.teacherId === user.teacherId).map((h) => ({ at: h.createdAt, text: `Homework set for ${label(classOf(ctx, h.classId))}: ${h.title}`, date: '' })) : []),
@@ -884,6 +896,7 @@ export const modules = {
       nextExam: on('exams') ? idx.exams.filter((e) => e.classIds.includes(st.classId) && e.start >= today).sort((a, b) => a.start.localeCompare(b.start))[0] ?? null : null,
       fees: feesAllowed ? { balance: invoices.reduce((a, i) => a + i.balance, 0), overdue: invoices.filter((i) => i.status === 'overdue').length, nextDue: invoices.filter((i) => i.balance > 0).sort((a, b) => a.dueOn.localeCompare(b.dueOn))[0]?.dueOn ?? null } : null,
       notices: on('communication') ? noticesFor(ctx, st.id).slice(0, 3) : null,
+      platformNotices: ctx.db.platformBroadcasts.filter((b) => broadcastVisibleTo(b, user)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5),
       events: idx.events.filter((e) => e.calendar === 'student' && e.date >= today && e.date <= addDays(today, 30) && (e.type !== 'exam' || on('exams')) && (e.type !== 'deadline' || feesAllowed)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4),
     };
   }),

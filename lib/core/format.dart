@@ -50,6 +50,15 @@ class Formatting {
 
   static String fmtDateTime(String? iso) {
     if (iso == null || iso.isEmpty) return '—';
+    final parsed = DateTime.tryParse(iso);
+    if (parsed != null) {
+      final local = parsed.isUtc ? parsed.toLocal() : parsed;
+      try {
+        return DateFormat('d MMM y, h:mm a', _intlLocale).format(local);
+      } catch (_) {
+        return DateFormat('d MMM y, hh:mm a').format(local);
+      }
+    }
     final d = fmtDate(iso);
     final time = iso.length >= 16 ? iso.substring(11, 16) : '';
     return time.isNotEmpty ? '$d, $time' : d;

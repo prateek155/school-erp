@@ -612,7 +612,7 @@ describe('schema migrations', () => {
     const before = old.staffAttendance.length;
     const marker = { ...old.faceTemplates[0] };
     const upgraded = migrate(old);
-    expect(upgraded.version).toBe(13);
+    expect(upgraded.version).toBe(14);
     expect(upgraded.kioskDevices).toEqual([]);
     expect(upgraded.faceJobs).toEqual([]);
     expect(upgraded.fcmTokens).toEqual([]);
@@ -638,7 +638,7 @@ describe('schema migrations', () => {
     old.faceTemplates.push(template);
 
     const upgraded = migrate(old);
-    expect(upgraded.version).toBe(13);
+    expect(upgraded.version).toBe(14);
     expect(gps.modules).toContain('face_attendance');
     expect(rva.modules).toContain('face_attendance');
     expect(hms.modules).not.toContain('face_attendance');

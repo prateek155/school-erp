@@ -477,6 +477,12 @@ export function migrate(db: Database): Database {
       a.subjectId = subId;
     }
   }
+  // v14: Enable read-only fee ledger visibility for student accounts by default.
+  if (db.version < 14) {
+    for (const school of db.schools) {
+      if (school.settings) school.settings.studentsCanSeeFees = true;
+    }
+  }
   db.version = DB_VERSION;
   return db;
 }

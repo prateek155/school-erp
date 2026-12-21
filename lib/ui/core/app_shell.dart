@@ -103,7 +103,7 @@ const Map<String, List<NavGroupSpec>> kPortalNav = {
       NavItemSpec(to: '/family/results', label: 'Exams & results', icon: Icons.grading_outlined, module: 'exams'),
       NavItemSpec(to: '/family/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees', feesRule: true),
       NavItemSpec(to: '/family/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
-      NavItemSpec(to: '/family/requests', label: 'Requests to school', icon: Icons.forum_outlined, module: 'communication', roles: ['parent']),
+      NavItemSpec(to: '/family/requests', label: 'Requests to school', icon: Icons.forum_outlined, module: 'communication'),
     ]),
   ],
 };
@@ -774,11 +774,27 @@ class _NotificationsInboxDialogState extends State<_NotificationsInboxDialog> {
   List<Map<String, dynamic>> _schoolNotices = [];
   bool _loading = true;
   String? _error;
+  int _lastPushSerial = 0;
 
   @override
   void initState() {
     super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _load();
+    }
   }
 
   Future<void> _load() async {

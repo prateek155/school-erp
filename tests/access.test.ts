@@ -109,7 +109,29 @@ describe('role scope', () => {
     // Greenfield lets students see their own fee status; another student's stays private.
     expect(await code(api.studentInvoices(s, su.studentId!))).toBe('ok');
     expect(await code(api.studentInvoices(s, otherStudentId))).toBe('forbidden');
-    expect(await code(api.listThreads(s))).toBe('forbidden');
+    // Students can send/view/track requests only for their own student record (never another student's).
+    const ownThread = await api.createThread(s, {
+      studentId: su.studentId!,
+      subject: 'Bonafide certificate request',
+      category: 'documents',
+      to: 'office',
+      body: 'Need bonafide certificate.',
+    });
+    expect(await code(api.createThread(s, {
+      studentId: otherStudentId,
+      subject: 'Unauthorized',
+      category: 'general',
+      to: 'office',
+      body: 'Should fail.',
+    }))).toBe('forbidden');
+    const adminTok = await login(userOf('GPS', 'admin').id);
+    await api.replyThread(adminTok, ownThread.id, 'Ready for pickup tomorrow.');
+    await api.setThreadStatus(adminTok, ownThread.id, 'closed');
+    const sThreads = await api.listThreads(s);
+    const synced = sThreads.find((t) => t.id === ownThread.id);
+    expect(synced?.status).toBe('closed');
+    expect(synced?.messages.some((m) => m.body === 'Ready for pickup tomorrow.')).toBe(true);
+    expect(sThreads.every((t) => t.studentId === su.studentId)).toBe(true);
   });
 
   it('families cannot read unpublished results', async () => {
@@ -543,7 +565,7 @@ describe('session security', () => {
     expect(clean.users).toEqual([]);
     expect(clean.fcmTokens).toEqual([]);
     expect(clean.platformBroadcasts).toEqual([]);
-    expect(clean.version).toBe(13);
+    expect(clean.version).toBe(14);
   });
 
   it('suspends any user with a mandatory reason, shows that reason on login, blocks school admin override, and resumes cleanly', async () => {

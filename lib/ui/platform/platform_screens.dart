@@ -56,10 +56,14 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
   }
 
   Future<void> _addSchool() async {
+    final optionalModules = [
+      for (final m in kModules)
+        if (m.available && !m.requiredModule) FieldOption(value: m.key, label: m.name),
+    ];
     await showFormDialog(
       context,
       title: 'Add school',
-      intro: 'Creates a private school workspace with core records and its first administrator account.',
+      intro: 'Creates a private school workspace with core records, selected active modules, and its first administrator account.',
       submitLabel: 'Create workspace',
       initial: {
         'name': '',
@@ -72,18 +76,20 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
         'plan': 'Starter',
         'status': 'trial',
         'renewsOn': Formatting.addDays(Formatting.todayIso(), 30),
+        'modules': const ['attendance', 'timetable', 'exams', 'fees', 'homework', 'communication'],
       },
-      fields: const [
-        FormFieldSpec(name: 'name', label: 'School name', requiredField: true),
-        FormFieldSpec(name: 'logo', label: 'School logo', type: FieldType.image, hint: 'Optional PNG, JPEG or WebP under 1 MB. You can add or change it later.'),
-        FormFieldSpec(name: 'code', label: 'Short code', requiredField: true, hint: '2 to 6 letters or digits, e.g. GPS.'),
-        FormFieldSpec(name: 'city', label: 'City', requiredField: true),
-        FormFieldSpec(name: 'email', label: 'School office email', type: FieldType.email, requiredField: true, hint: 'Domain becomes the sign-in domain for teachers and students.'),
-        FormFieldSpec(name: 'adminName', label: 'First administrator’s name', requiredField: true),
-        FormFieldSpec(name: 'adminEmail', label: 'First administrator’s email', type: FieldType.email, requiredField: true),
-        FormFieldSpec(name: 'plan', label: 'Plan name', requiredField: true),
-        FormFieldSpec(name: 'status', label: 'Subscription status', type: FieldType.select, options: _subStatuses, requiredField: true),
-        FormFieldSpec(name: 'renewsOn', label: 'Renewal date', type: FieldType.date, requiredField: true),
+      fields: [
+        const FormFieldSpec(name: 'name', label: 'School name', requiredField: true),
+        const FormFieldSpec(name: 'logo', label: 'School logo', type: FieldType.image, hint: 'Optional PNG, JPEG or WebP under 1 MB. You can add or change it later.'),
+        const FormFieldSpec(name: 'code', label: 'Short code', requiredField: true, hint: '2 to 6 letters or digits, e.g. GPS.'),
+        const FormFieldSpec(name: 'city', label: 'City', requiredField: true),
+        const FormFieldSpec(name: 'email', label: 'School office email', type: FieldType.email, requiredField: true, hint: 'Domain becomes the sign-in domain for teachers and students.'),
+        const FormFieldSpec(name: 'adminName', label: 'First administrator’s name', requiredField: true),
+        const FormFieldSpec(name: 'adminEmail', label: 'First administrator’s email', type: FieldType.email, requiredField: true),
+        const FormFieldSpec(name: 'plan', label: 'Plan name', requiredField: true),
+        const FormFieldSpec(name: 'status', label: 'Subscription status', type: FieldType.select, options: _subStatuses, requiredField: true),
+        const FormFieldSpec(name: 'renewsOn', label: 'Renewal date', type: FieldType.date, requiredField: true),
+        FormFieldSpec(name: 'modules', label: 'Active modules (Core records always included)', type: FieldType.multiCheck, options: optionalModules),
       ],
       onSubmit: (v) async {
         final created = await widget.session.call('createSchool', [v]) as Map<String, dynamic>;

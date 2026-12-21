@@ -537,12 +537,12 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
       builder: (students) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageHeader(title: 'Family requests & messages', subtitle: 'View and reply to parent enquiries and leave requests'),
+          const PageHeader(title: 'Family & student requests', subtitle: 'View and reply to student and parent enquiries and update request status'),
           ThreadsPanel(
             session: widget.session,
             students: students,
-            startLabel: 'Message parent',
-            emptyHint: 'Parent requests and school messages appear here.',
+            startLabel: 'Message student / parent',
+            emptyHint: 'Student and parent requests appear here.',
           ),
         ],
       ),

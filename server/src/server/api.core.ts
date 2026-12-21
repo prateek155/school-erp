@@ -32,7 +32,7 @@ function emailTakenGlobally(db: Database, email: string, excludeUserId?: ID): bo
   return getGlobalIndex(db).emailTaken(email, excludeUserId);
 }
 
-function broadcastVisibleTo(b: PlatformBroadcast, user: User): boolean {
+export function broadcastVisibleTo(b: PlatformBroadcast, user: User): boolean {
   if (b.schoolId && b.schoolId !== user.schoolId) return false;
   if (b.audience === 'all') return true;
   if (b.audience === 'admins') return user.role === 'admin';
@@ -491,7 +491,7 @@ export const core = {
     return { id: target.id, name: target.name, loginId: target.loginId, temporaryPassword: INITIAL_PASSWORD };
   }),
 
-  createSchool: (token: string | null, d: { name: string; code: string; city: string; email: string; adminName: string; adminEmail: string; plan: string; status: Subscription['status']; renewsOn: string; logo?: string }) => run(async () => {
+  createSchool: (token: string | null, d: { name: string; code: string; city: string; email: string; adminName: string; adminEmail: string; plan: string; status: Subscription['status']; renewsOn: string; logo?: string; modules?: ModuleKey[] }) => run(async () => {
     const { db, user } = await authorizePlatform(token);
     const code = str(d.code).toUpperCase();
     const domain = (str(d.email).split('@')[1] ?? '').trim().toLowerCase();
@@ -507,11 +507,19 @@ export const core = {
       plan: need(d.plan, 'a plan name'),
       renewsOn: isValidDate(d.renewsOn) ? false : 'Enter the renewal date.',
     });
+    const availableKeys = new Set(MODULES.filter((m) => m.availability === 'available').map((m) => m.key));
+    const defaultModules: ModuleKey[] = ['core', 'attendance', 'timetable', 'exams', 'fees', 'homework', 'communication'];
+    let selectedModules: ModuleKey[] = Array.isArray(d.modules)
+      ? [...new Set<ModuleKey>(['core', ...d.modules.filter((m): m is ModuleKey => availableKeys.has(m))])]
+      : defaultModules;
+    if (selectedModules.includes('face_attendance') && !selectedModules.includes('attendance')) {
+      selectedModules = [...new Set<ModuleKey>([...selectedModules, 'attendance'])];
+    }
     const logo = cleanSchoolLogo(d.logo);
     const school: School = {
       id: nid(db, 'sch'), name: str(d.name), code, city: str(d.city), address: '', phone: '', email: str(d.email), domain, principal: str(d.adminName),
       ...(logo ? { logo } : {}),
-      status: 'active', modules: ['core', 'attendance', 'timetable', 'exams', 'fees', 'homework', 'communication'],
+      status: 'active', modules: selectedModules,
       subscription: { plan: str(d.plan), status: d.status || 'trial', renewsOn: d.renewsOn, billingContact: str(d.email), notes: '' },
       settings: defaultSettings(), calendarEditors: { teacher: null, student: null }, createdAt: todayISO(),
     };

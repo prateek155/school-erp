@@ -2,8 +2,8 @@
 import { DEFAULT_CURRENCY, DEFAULT_LOCALE } from '../config';
 import type { Database, SchoolSettings } from '../domain/types';
 
-/** 13: Subject-wise student attendance & persistent platform broadcasts. */
-export const DB_VERSION = 13;
+/** 14: Enable student fee ledger visibility by default on existing schools. */
+export const DB_VERSION = 14;
 
 export const defaultSettings = (): SchoolSettings => ({
   locale: DEFAULT_LOCALE,

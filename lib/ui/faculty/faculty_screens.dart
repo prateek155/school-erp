@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -20,28 +21,52 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
   Map<String, dynamic>? _data;
   String? _error;
   bool _loading = true;
+  int _lastPushSerial = 0;
+  Timer? _liveTimer;
 
   @override
   void initState() {
     super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _load(silent: true);
+    });
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _load(silent: true);
+    }
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final res = Map<String, dynamic>.from(await widget.session.call('teacherDashboard') as Map);
       if (mounted) {
         setState(() {
           _data = res;
           _loading = false;
+          _error = null;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() {
           _error = e.toString();
           _loading = false;
@@ -59,6 +84,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
     final homework = ((d?['homework'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final events = ((d?['events'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final notices = ((d?['notices'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final platformNotices = ((d?['platformNotices'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final saved = ((d?['saved'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
 
     return AsyncPanel<Map<String, dynamic>>(
@@ -231,10 +257,30 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
               );
             },
           ),
+          if (platformNotices.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            PanelCard(
+              title: 'Platform announcements (${platformNotices.length})',
+              actions: [OutlinedButton(onPressed: () => context.go('/teacher/notices'), child: const Text('All notices'))],
+              child: Column(
+                children: [
+                  for (final b in platformNotices)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.campaign_outlined, size: 19, color: KakshaColors.blue),
+                      title: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${b['body'] ?? ''}\nFrom ${b['createdBy'] ?? 'Platform'} · ${Formatting.fmtDateTime(b['createdAt'] as String?)}'),
+                      trailing: const StatusBadge(value: 'platform', labelOverride: 'Platform'),
+                    ),
+                ],
+              ),
+            ),
+          ],
           if (notices.isNotEmpty) ...[
             const SizedBox(height: 16),
             PanelCard(
-              title: 'Recent notices',
+              title: 'Recent school notices',
               actions: [OutlinedButton(onPressed: () => context.go('/teacher/notices'), child: const Text('All notices'))],
               child: Column(
                 children: [
@@ -243,7 +289,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text(n['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text('${n['body'] ?? ''}\n${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
+                      subtitle: Text('${n['body'] ?? ''}\nFrom ${n['createdBy'] ?? 'School'} · ${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
                     ),
                 ],
               ),

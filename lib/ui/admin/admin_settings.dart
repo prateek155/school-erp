@@ -554,20 +554,72 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   }
 }
 
-class AdminPlanScreen extends StatelessWidget {
+class AdminPlanScreen extends StatefulWidget {
   const AdminPlanScreen({super.key, required this.session});
   final SessionController session;
 
   @override
+  State<AdminPlanScreen> createState() => _AdminPlanScreenState();
+}
+
+class _AdminPlanScreenState extends State<AdminPlanScreen> {
+  bool _refreshing = false;
+  int _lastPushSerial = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _refresh();
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await widget.session.refresh();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final s = session.me?.school;
+    final s = widget.session.me?.school;
     final sub = s?.subscription ?? {};
-    final sup = session.me?.support;
+    final sup = widget.session.me?.support;
+    final activeModules = kModules
+        .where((m) => m.available && widget.session.hasModule(m.key))
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PageHeader(title: 'Plan & modules', subtitle: '${s?.name ?? ''} subscription and enabled modules'),
+        PageHeader(
+          title: 'Plan & modules',
+          subtitle: '${s?.name ?? ''} subscription and active modules',
+          actions: [
+            OutlinedButton.icon(
+              onPressed: _refreshing ? null : _refresh,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: Text(_refreshing ? 'Refreshing…' : 'Refresh'),
+            ),
+          ],
+        ),
         PanelCard(
           title: 'Subscription',
           child: DetailList(
@@ -581,19 +633,17 @@ class AdminPlanScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         PanelCard(
-          title: 'School modules',
+          title: 'Active school modules (${activeModules.length})',
           flush: true,
           child: ResponsiveTable<ModuleInfo>(
-            rows: kModules,
-            empty: const SizedBox.shrink(),
+            rows: activeModules,
+            empty: const EmptyState(title: 'No additional modules enabled'),
             cols: [
               TableCol(head: 'Module', lead: true, cell: (m) => Text(m.name)),
               TableCol(head: 'Description', cell: (m) => Text(m.description)),
               TableCol(
                 head: 'Status',
-                cell: (m) => !m.available
-                    ? const StatusBadge(value: 'coming', labelOverride: 'Coming soon')
-                    : StatusBadge(value: session.hasModule(m.key) ? 'active' : 'off', labelOverride: session.hasModule(m.key) ? 'Enabled' : 'Disabled'),
+                cell: (_) => const StatusBadge(value: 'active', labelOverride: 'Active'),
               ),
             ],
           ),

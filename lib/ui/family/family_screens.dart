@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -151,11 +152,32 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
   Map<String, dynamic>? _data;
   String? _error;
   bool _loading = true;
+  int _lastPushSerial = 0;
+  Timer? _liveTimer;
 
   @override
   void initState() {
     super.initState();
+    _lastPushSerial = widget.session.pushSerial;
+    widget.session.addListener(_onSessionChange);
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _load(silent: true);
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    widget.session.removeListener(_onSessionChange);
+    super.dispose();
+  }
+
+  void _onSessionChange() {
+    if (widget.session.pushSerial != _lastPushSerial) {
+      _lastPushSerial = widget.session.pushSerial;
+      _load(silent: true);
+    }
   }
 
   @override
@@ -164,21 +186,24 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
     if (oldWidget.child['id'] != widget.child['id']) _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final res = Map<String, dynamic>.from(await widget.session.call('familyOverview', [widget.child['id']]) as Map);
       if (mounted) {
         setState(() {
           _data = res;
           _loading = false;
+          _error = null;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() {
           _error = e.toString();
           _loading = false;
@@ -196,12 +221,33 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
     final todaySlots = ((d?['today'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final homework = ((d?['homework'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final notices = ((d?['notices'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final platformNotices = ((d?['platformNotices'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final events = ((d?['events'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
     final result = d?['result'] as Map<String, dynamic>?;
     final currentUser = widget.session.me?.user;
+    final school = widget.session.me?.school;
+    final canSeeFees = widget.session.hasModule('fees') && (currentUser?.role == 'parent' || (school?.studentsCanSeeFees ?? false));
     final showEmailReminder = currentUser != null &&
         currentUser.role == 'student' &&
         currentUser.email.trim().isEmpty;
+
+    final quickSections = [
+      if (widget.session.hasModule('homework'))
+        (icon: Icons.menu_book_outlined, label: 'Homework', route: '/family/homework', tone: const Color(0xFF1D4ED8)),
+      if (canSeeFees)
+        (icon: Icons.payments_outlined, label: 'Fees & Slips', route: '/family/fees', tone: const Color(0xFFB45309)),
+      if (widget.session.hasModule('communication'))
+        (icon: Icons.forum_outlined, label: 'Requests to school', route: '/family/requests', tone: const Color(0xFF0F766E)),
+      if (widget.session.hasModule('attendance'))
+        (icon: Icons.fact_check_outlined, label: 'Attendance', route: '/family/attendance', tone: const Color(0xFF047857)),
+      if (widget.session.hasModule('timetable'))
+        (icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/family/timetable', tone: const Color(0xFF6D28D9)),
+      if (widget.session.hasModule('communication'))
+        (icon: Icons.campaign_outlined, label: 'Notices', route: '/family/notices', tone: const Color(0xFFBE185D)),
+      if (widget.session.hasModule('exams'))
+        (icon: Icons.grading_outlined, label: 'Exams & results', route: '/family/results', tone: const Color(0xFF4338CA)),
+      (icon: Icons.event_outlined, label: 'Calendar', route: '/family/calendar', tone: const Color(0xFF0369A1)),
+    ];
 
     return AsyncPanel<Map<String, dynamic>>(
       loading: _loading,
@@ -274,6 +320,62 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
                 note: Formatting.fmtDate(Formatting.todayIso(), style: 'short'),
               ),
             ],
+          ),
+          const SizedBox(height: 16),
+          PanelCard(
+            title: 'Quick portal sections',
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final cols = c.maxWidth >= 820 ? 4 : (c.maxWidth >= 460 ? 2 : 1);
+                const gap = 10.0;
+                final itemW = (c.maxWidth - gap * (cols - 1)) / cols;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final s in quickSections)
+                      SizedBox(
+                        width: itemW,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => context.go(s.route),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: KakshaColors.surfaceSoft,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: KakshaColors.rule),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: s.tone.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: Icon(s.icon, size: 18, color: s.tone),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    s.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                  ),
+                                ),
+                                const Icon(Icons.chevron_right, size: 18, color: KakshaColors.muted),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
           if (d?['today'] != null) ...[
             const SizedBox(height: 16),
@@ -359,6 +461,26 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
               );
             },
           ),
+          if (platformNotices.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            PanelCard(
+              title: 'Platform announcements (${platformNotices.length})',
+              actions: [OutlinedButton(onPressed: () => context.go('/family/notices'), child: const Text('All notices'))],
+              child: Column(
+                children: [
+                  for (final b in platformNotices)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.campaign_outlined, size: 19, color: KakshaColors.blue),
+                      title: Text(b['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${b['body'] ?? ''}\nFrom ${b['createdBy'] ?? 'Platform'} · ${Formatting.fmtDateTime(b['createdAt'] as String?)}'),
+                      trailing: const StatusBadge(value: 'platform', labelOverride: 'Platform'),
+                    ),
+                ],
+              ),
+            ),
+          ],
           if (notices.isNotEmpty) ...[
             const SizedBox(height: 16),
             PanelCard(
@@ -371,7 +493,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text(n['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text('${n['body'] ?? ''}\n${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
+                      subtitle: Text('${n['body'] ?? ''}\nFrom ${n['createdBy'] ?? 'School'} · ${Formatting.fmtDateTime(n['createdAt'] as String?)}'),
                     ),
                 ],
               ),
@@ -965,31 +1087,24 @@ class FamilyRequestsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (session.me?.user.role != 'parent') {
-      return const Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageHeader(title: 'Requests & messages'),
-          CalloutBanner(
-            tone: BadgeTone.info,
-            message: 'School requests and parent messages are available when signed in with a Parent account.',
-          ),
-        ],
-      );
-    }
-
+    final isStudent = session.me?.user.role == 'student';
     final opts = [
       for (final c in children) FieldOption(value: c['id'] as String, label: '${c['name']} (${c['classLabel']})'),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PageHeader(title: 'Requests & messages', subtitle: 'Send leave notes, fee questions, or transport requests to your child’s school'),
+        PageHeader(
+          title: 'Requests & messages',
+          subtitle: isStudent
+              ? 'Send leave notes, fee questions, document requests, or general enquiries to your school office or class teacher and track replies & status'
+              : 'Send leave notes, fee questions, or transport requests to your child’s school',
+        ),
         ThreadsPanel(
           session: session,
           students: opts,
           startLabel: 'New request or message',
-          emptyHint: 'Need to notify the school about leave or ask a question? Start a message here.',
+          emptyHint: 'Need to notify the school office, ask about fees or documents, or request leave? Start a request here.',
         ),
       ],
     );
