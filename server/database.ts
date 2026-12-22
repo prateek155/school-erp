@@ -122,8 +122,10 @@ export function poolConfig(connectionString: string, max = 10): PoolConfig {
   return {
     connectionString: cleanUrl,
     max,
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: DB_CONNECT_TIMEOUT_MS,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
     // Always verify the PostgreSQL server certificate and hostname when TLS is enabled.
     ...(ssl ? { ssl: { rejectUnauthorized: true, ...(ca ? { ca } : {}) } } : {}),
   };
@@ -152,35 +154,106 @@ export interface InstanceLock {
 }
 
 /**
- * Enforces one API process per database. The in-memory working copy, change tracker and
- * per-process rate limits are only correct with a single writer, so a second replica must
- * fail fast instead of silently diverging. The lock is session-scoped and released when the
- * connection/process closes.
+ * Enforces one API process per database while tolerating serverless PostgreSQL (Neon)
+ * idle connection resets without crashing Node on unhandled Client/Pool 'error' events.
  */
 export async function acquireInstanceLock(pool: Pool, key = API_INSTANCE_LOCK): Promise<InstanceLock> {
-  const client = await pool.connect();
-  let held = false;
-  try {
-    const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS locked', [key]);
-    if (!result.rows[0]?.locked) {
-      throw new Error(
-        'Another Kaksha ERP API instance is already running against this database. '
-        + 'Run exactly one API process per database; see README.md (single-replica deployment).',
-      );
-    }
-    held = true;
-  } finally {
-    if (!held) client.release();
-  }
+  let activeClient: PoolClient | null = null;
+  let activeHandler: ((err: Error) => void) | null = null;
   let released = false;
+  let reconnecting = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const detach = (destroy: boolean) => {
+    const client = activeClient;
+    const handler = activeHandler;
+    activeClient = null;
+    activeHandler = null;
+    if (!client) return;
+    if (handler && typeof client.off === 'function') client.off('error', handler);
+    else if (handler && typeof client.removeListener === 'function') client.removeListener('error', handler);
+    try {
+      client.release(destroy);
+    } catch {
+      // Client already closed.
+    }
+  };
+
+  const connectAndLock = async (throwIfBusy: boolean) => {
+    const client = await pool.connect();
+    let clientErrored = false;
+    let held = false;
+    const onError = (err: Error) => {
+      clientErrored = true;
+      console.warn(`[db] instance lock connection closed (${err.message}); reacquiring...`);
+      if (!released && activeClient === client) {
+        detach(true);
+        scheduleReconnect(500);
+      }
+    };
+    if (typeof client.on === 'function') client.on('error', onError);
+    try {
+      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS locked', [key]);
+      if (!result.rows[0]?.locked) {
+        const msg = 'Another Kaksha ERP API instance is already running against this database. '
+          + 'Run exactly one API process per database; see README.md (single-replica deployment).';
+        if (throwIfBusy) throw new Error(msg);
+        console.warn(`[db] ${msg}`);
+        return;
+      }
+      held = true;
+      activeClient = client;
+      activeHandler = onError;
+    } finally {
+      if (!held) {
+        if (typeof client.off === 'function') client.off('error', onError);
+        else if (typeof client.removeListener === 'function') client.removeListener('error', onError);
+        try {
+          client.release(clientErrored);
+        } catch {
+          // Ignore release failure after socket close.
+        }
+      }
+    }
+  };
+
+  const scheduleReconnect = (delayMs: number) => {
+    if (released || reconnecting || retryTimer) return;
+    retryTimer = setTimeout(async () => {
+      retryTimer = null;
+      if (released) return;
+      reconnecting = true;
+      try {
+        await connectAndLock(false);
+      } catch (err) {
+        console.warn(`[db] instance lock reacquire retry: ${(err as Error)?.message ?? err}`);
+        if (!released && !activeClient) scheduleReconnect(Math.min(delayMs * 2, 10_000));
+      } finally {
+        reconnecting = false;
+      }
+    }, delayMs);
+    retryTimer.unref?.();
+  };
+
+  await connectAndLock(true);
+
   return {
     release: async () => {
       if (released) return;
       released = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      const client = activeClient;
+      if (!client) return;
+      let unlockFailed = false;
       try {
         await client.query('SELECT pg_advisory_unlock($1)', [key]);
+      } catch {
+        unlockFailed = true;
       } finally {
-        client.release();
+        detach(unlockFailed);
       }
     },
   };
@@ -202,7 +275,7 @@ export async function ensureDatabase(connectionString: string, deps: EnsureDatab
   const url = new URL(connectionString);
   const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
   if (!database) throw new Error('DATABASE_URL must include a database name.');
-  const makePool = deps.createPool ?? ((target: string, max: number) => new Pool(poolConfig(target, max)));
+  const makePool = deps.createPool ?? ((target: string, max: number) => createPool(target, max));
   const log = deps.log ?? ((message: string) => console.log(message));
 
   const direct = makePool(connectionString, 1);
@@ -243,8 +316,13 @@ export async function ensureDatabase(connectionString: string, deps: EnsureDatab
   }
 }
 
-export function createPool(connectionString: string) {
-  return new Pool(poolConfig(connectionString, 10));
+export function createPool(connectionString: string, max = 10) {
+  const pool = new Pool(poolConfig(connectionString, max));
+  // Never crash the process when Neon / idle connections drop while resting in the pool.
+  pool.on('error', (err) => {
+    console.warn(`[db] idle pool client closed (${err.message})`);
+  });
+  return pool;
 }
 
 export async function initSchema(pool: Pool) {
@@ -339,33 +417,54 @@ async function upsertMeta(client: PoolClient, meta: { seq: number | null; versio
   );
 }
 
+function isConnectionDrop(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === 'ECONNRESET' || e.code === 'ETIMEDOUT' || e.code === 'EPIPE' || e.code === '57P01' || e.code === '57P02' || e.code === '57P03') {
+    return true;
+  }
+  return typeof e.message === 'string' && /Connection terminated unexpectedly|connection timeout|socket hang up/i.test(e.message);
+}
+
 /**
  * Applies a captured row-level change set (runtime writes). Only changed rows are touched;
  * unrelated tables and rows are not rewritten.
  */
 export async function applyChanges(pool: Pool, changes: DatabaseChanges) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    for (const { table, key } of COLLECTIONS) {
-      const batch = changes.collections[key];
-      if (!batch) continue;
-      if (batch.deletes.length) {
-        await client.query(`DELETE FROM ${table} WHERE id = ANY($1::text[])`, [batch.deletes]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const client = await pool.connect();
+    let clientErrored = false;
+    const onError = () => { clientErrored = true; };
+    if (typeof client.on === 'function') client.on('error', onError);
+    try {
+      await client.query('BEGIN');
+      for (const { table, key } of COLLECTIONS) {
+        const batch = changes.collections[key];
+        if (!batch) continue;
+        if (batch.deletes.length) {
+          await client.query(`DELETE FROM ${table} WHERE id = ANY($1::text[])`, [batch.deletes]);
+        }
+        if (batch.upserts.length) await upsertRows(client, table, batch.upserts);
       }
-      if (batch.upserts.length) await upsertRows(client, table, batch.upserts);
+      if (changes.sessions.deletes.length) {
+        await client.query('DELETE FROM sessions WHERE token = ANY($1::text[])', [changes.sessions.deletes]);
+      }
+      if (changes.sessions.upserts.length) await upsertSessions(client, changes.sessions.upserts);
+      await upsertMeta(client, changes.meta, true);
+      await client.query('COMMIT');
+      return;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (attempt === 0 && (clientErrored || isConnectionDrop(e))) {
+        clientErrored = true;
+        continue;
+      }
+      throw e;
+    } finally {
+      if (typeof client.off === 'function') client.off('error', onError);
+      else if (typeof client.removeListener === 'function') client.removeListener('error', onError);
+      client.release(clientErrored);
     }
-    if (changes.sessions.deletes.length) {
-      await client.query('DELETE FROM sessions WHERE token = ANY($1::text[])', [changes.sessions.deletes]);
-    }
-    if (changes.sessions.upserts.length) await upsertSessions(client, changes.sessions.upserts);
-    await upsertMeta(client, changes.meta, true);
-    await client.query('COMMIT');
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw e;
-  } finally {
-    client.release();
   }
 }
 
@@ -375,6 +474,9 @@ export async function applyChanges(pool: Pool, changes: DatabaseChanges) {
  */
 export async function saveDatabase(pool: Pool, db: Database) {
   const client = await pool.connect();
+  let clientErrored = false;
+  const onError = () => { clientErrored = true; };
+  if (typeof client.on === 'function') client.on('error', onError);
   try {
     await client.query('BEGIN');
     for (const { table, key } of COLLECTIONS) {
@@ -418,9 +520,12 @@ export async function saveDatabase(pool: Pool, db: Database) {
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK').catch(() => undefined);
+    if (isConnectionDrop(e)) clientErrored = true;
     throw e;
   } finally {
-    client.release();
+    if (typeof client.off === 'function') client.off('error', onError);
+    else if (typeof client.removeListener === 'function') client.removeListener('error', onError);
+    client.release(clientErrored);
   }
 }
 

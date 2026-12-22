@@ -388,10 +388,11 @@ export class QueryIndex {
   admissionById(id: ID): Admission | undefined {
     return this.get('admissionById', () => byIdMap(this.admissions)).get(id);
   }
-  /** School-scoped audit rows, newest first. */
+  /** School-scoped audit rows, newest first (reverses insertion order first so same-ms logs keep LIFO order). */
   get schoolAudit(): AuditEntry[] {
     return this.get('schoolAudit', () => this.ctx.db.audit
       .filter((a) => a.scope === 'school' && a.schoolId === this.schoolId)
+      .reverse()
       .sort((a, b) => b.at.localeCompare(a.at)));
   }
 

@@ -620,6 +620,7 @@ export const core = {
     return db.audit
       .filter((a) => scopeFilter === 'all' || a.scope === scopeFilter)
       .filter((a) => !schoolFilter || a.schoolId === schoolFilter)
+      .reverse()
       .map((a) => {
         const s = a.schoolId ? g.schoolById(a.schoolId) : undefined;
         return {
@@ -652,6 +653,7 @@ export const core = {
       .map((s) => ({ id: s.id, name: s.name, code: s.code, plan: s.subscription.plan, status: s.subscription.status, renewsOn: s.subscription.renewsOn }));
     const recentLogs = db.audit
       .slice()
+      .reverse()
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, 12)
       .map((a) => ({

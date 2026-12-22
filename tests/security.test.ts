@@ -3,6 +3,7 @@
  * structured logging/request IDs, database creation race handling and timeout ordering.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -306,6 +307,25 @@ describe('bounded in-memory rate limits and single replica (M2/M4)', () => {
     } as unknown as Pool;
     await expect(acquireInstanceLock(busyPool)).rejects.toThrow(/exactly one API process/);
     expect(busyRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles unexpected Neon/Postgres idle client termination on the instance lock without crashing', async () => {
+    const firstClient = new EventEmitter() as EventEmitter & { query: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> };
+    firstClient.query = vi.fn(async () => ({ rows: [{ locked: true }] }));
+    firstClient.release = vi.fn();
+    const secondClient = new EventEmitter() as EventEmitter & { query: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> };
+    secondClient.query = vi.fn(async () => ({ rows: [{ locked: true }] }));
+    secondClient.release = vi.fn();
+
+    let n = 0;
+    const pool = {
+      connect: vi.fn(async () => (n++ === 0 ? firstClient : secondClient)),
+    } as unknown as Pool;
+
+    const lock = await acquireInstanceLock(pool);
+    expect(() => firstClient.emit('error', new Error('Connection terminated unexpectedly'))).not.toThrow();
+    expect(firstClient.release).toHaveBeenCalledWith(true);
+    await lock.release();
   });
 });
 
