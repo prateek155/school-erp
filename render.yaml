@@ -1,0 +1,82 @@
+services:
+  - type: web
+    name: kaksha-erp-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+
+  - type: web
+    name: kaksha-platform
+    runtime: static
+    buildCommand: flutter build web --release -t lib/main_platform.dart --dart-define-from-file=dart_defines.local.json
+    staticPublishPath: build/web
+    headers: &frontend_headers
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  - type: web
+    name: kaksha-admin
+    runtime: static
+    buildCommand: flutter build web --release -t lib/main_admin.dart --dart-define-from-file=dart_defines.local.json
+    staticPublishPath: build/web
+    headers: *frontend_headers
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  - type: web
+    name: kaksha-faculty
+    runtime: static
+    buildCommand: flutter build web --release -t lib/main_faculty.dart --dart-define-from-file=dart_defines.local.json
+    staticPublishPath: build/web
+    headers: *frontend_headers
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  - type: web
+    name: kaksha-family
+    runtime: static
+    buildCommand: flutter build web --release -t lib/main_family.dart --dart-define-from-file=dart_defines.local.json
+    staticPublishPath: build/web
+    headers: *frontend_headers
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

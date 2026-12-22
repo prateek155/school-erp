@@ -42,6 +42,8 @@ const RPC_PER_MINUTE = positive(process.env.RPC_PER_MINUTE, 600);
 const LOGIN_MAX_FAILURES = positive(process.env.LOGIN_MAX_FAILURES, 5);
 const LOGIN_MAX_IP_FAILURES = positive(process.env.LOGIN_MAX_IP_FAILURES, 50);
 const LOGIN_WINDOW_MS = positive(process.env.LOGIN_WINDOW_MINUTES, 15) * 60 * 1000;
+const LOOKUP_PER_MINUTE = positive(process.env.LOOKUP_PER_MINUTE, 8);
+const LOOKUP_PER_ID_MINUTE = positive(process.env.LOOKUP_PER_ID_MINUTE, 5);
 const HELP_PER_MINUTE = positive(process.env.HELP_PER_MINUTE, 60);
 const AGENT_PER_MINUTE = positive(process.env.AGENT_PER_MINUTE, 600);
 const AGENT_PAIR_PER_MINUTE = positive(process.env.AGENT_PAIR_PER_MINUTE, 20);
@@ -150,6 +152,7 @@ async function main() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (process.env.NODE_ENV === 'production') {
@@ -268,6 +271,16 @@ async function main() {
         rateLimited(res, `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, (until - Date.now()) / 1000);
         return;
       }
+    }
+    if ((method === 'passwordHelp' || method === 'resolveSignInEmail') && !withinLimit(`lookup:${ip}`, LOOKUP_PER_MINUTE, 60_000)) {
+      logEvent('warn', 'lookup_rate_limited', { requestId: requestIdOf(req), ip, method });
+      rateLimited(res, 'Too many lookup requests. Please wait a minute and try again.');
+      return;
+    }
+    if (method === 'resolveSignInEmail' && loginId && !withinLimit(`lookupId:${ip}|${loginId}`, LOOKUP_PER_ID_MINUTE, 60_000)) {
+      logEvent('warn', 'lookup_id_rate_limited', { requestId: requestIdOf(req), ip });
+      rateLimited(res, 'Too many sign-in checks for that account. Wait a minute and try again.');
+      return;
     }
     if ((method === 'passwordHelp' || method === 'resolveSignInEmail') && !withinLimit(`help:${ip}`, HELP_PER_MINUTE, 60_000)) {
       rateLimited(res, 'Too many lookups. Please wait a minute and try again.');

@@ -77,16 +77,23 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen> {
       },
       fields: [
         const FormFieldSpec(name: 'name', label: 'Student name', requiredField: true),
-        const FormFieldSpec(name: 'admissionNo', label: 'Admission number (optional)', placeholder: 'Auto-generated if left blank'),
+        const FormFieldSpec(name: 'admissionNo', label: 'Admission number', placeholder: 'Auto-generated if left blank', maxLength: 32),
         const FormFieldSpec(
           name: 'email',
-          label: 'Student email (optional)',
+          label: 'Student email',
           type: FieldType.email,
+          maxLength: 160,
           placeholder: 'Real email, or leave blank',
           hint: 'If left blank, the email stays empty and the student signs in with their User ID and can add their email later.',
         ),
         FormFieldSpec(name: 'classId', label: 'Class', type: FieldType.select, requiredField: true, options: classOpts),
-        const FormFieldSpec(name: 'dob', label: 'Date of birth', type: FieldType.date, requiredField: true),
+        FormFieldSpec(
+          name: 'dob',
+          label: 'Date of birth',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.todayIso()) >= 0) ? 'Date of birth must be in the past.' : null,
+        ),
         const FormFieldSpec(
           name: 'gender',
           label: 'Gender',
@@ -328,12 +335,19 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
         const FormFieldSpec(name: 'admissionNo', label: 'Admission no', requiredField: true),
         const FormFieldSpec(
           name: 'email',
-          label: 'Student email (optional)',
+          label: 'Student email',
           type: FieldType.email,
+          maxLength: 160,
           placeholder: 'Real email, or leave blank',
         ),
         FormFieldSpec(name: 'classId', label: 'Class', type: FieldType.select, requiredField: true, options: classOpts),
-        const FormFieldSpec(name: 'dob', label: 'Date of birth', type: FieldType.date, requiredField: true),
+        FormFieldSpec(
+          name: 'dob',
+          label: 'Date of birth',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.todayIso()) >= 0) ? 'Date of birth must be in the past.' : null,
+        ),
         const FormFieldSpec(
           name: 'gender',
           label: 'Gender',
@@ -446,7 +460,15 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
                   ('Class teacher', (b['classTeacher'] as String?)?.isNotEmpty == true ? b['classTeacher'] as String : '—'),
                   ('Roll no', '${s['rollNo'] ?? '—'}'),
                   ('Date of birth', Formatting.fmtDate(s['dob'] as String?)),
-                  ('Gender', s['gender'] as String? ?? '—'),
+                  (
+                    'Gender',
+                    switch (s['gender']) {
+                      'F' => 'Female',
+                      'M' => 'Male',
+                      'X' => 'Other',
+                      _ => (s['gender'] as String?) ?? '—',
+                    }
+                  ),
                   ('Address', (s['address'] as String?)?.isNotEmpty == true ? s['address'] as String : '—'),
                 ],
               ),
@@ -720,6 +742,26 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
         ),
       ],
       onSubmit: (v) async {
+        if (g == null) {
+          final phoneDigits = (v['phone'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+          final cleanEmail = (v['email'] ?? '').toString().trim().toLowerCase();
+          final dup = _rows.where((row) {
+            final rDigits = (row['phone'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+            final rEmail = (row['email'] ?? '').toString().trim().toLowerCase();
+            return (phoneDigits.isNotEmpty && rDigits == phoneDigits) || (cleanEmail.isNotEmpty && rEmail == cleanEmail);
+          }).firstOrNull;
+          if (dup != null && mounted) {
+            final proceed = await showConfirmDialog(
+              context,
+              title: 'Possible duplicate guardian',
+              message:
+                  '${dup['name']} already uses that phone or email (${dup['phone'] ?? ''}). Use Pair existing on a student profile to link an existing parent, or click Create anyway to add a separate record.',
+              confirmLabel: 'Create anyway',
+              onConfirm: () async {},
+            );
+            if (proceed != true) return;
+          }
+        }
         await widget.session.call('saveGuardian', [v, if (g != null) g['id']]);
         appToast.success(g == null ? 'Guardian created and paired' : 'Guardian and pairing updated');
         await _load();
@@ -909,7 +951,15 @@ class _AdminTeachersScreenState extends State<AdminTeachersScreen> {
         const FormFieldSpec(name: 'employeeNo', label: 'Employee number', requiredField: true, placeholder: 'e.g. T-109'),
         const FormFieldSpec(name: 'email', label: 'Email', type: FieldType.email, requiredField: true),
         const FormFieldSpec(name: 'phone', label: 'Phone', type: FieldType.phone),
-        const FormFieldSpec(name: 'joinedOn', label: 'Joined date', type: FieldType.date, requiredField: true),
+        FormFieldSpec(
+          name: 'joinedOn',
+          label: 'Joined date',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.addDays(Formatting.todayIso(), 90)) > 0)
+              ? 'Joining date cannot be more than 90 days in the future.'
+              : null,
+        ),
         const FormFieldSpec(
           name: 'status',
           label: 'Status',
@@ -1041,8 +1091,14 @@ class _AdminAdmissionsScreenState extends State<AdminAdmissionsScreen> {
       title: 'New admission application',
       initial: {'classId': _classes.first['id'], 'gender': 'F', 'guardianRelation': 'Mother'},
       fields: [
-        const FormFieldSpec(name: 'applicantName', label: 'Applicant name', requiredField: true),
-        const FormFieldSpec(name: 'dob', label: 'Date of birth', type: FieldType.date, requiredField: true),
+        const FormFieldSpec(name: 'applicantName', label: 'Applicant name', requiredField: true, maxLength: 100),
+        FormFieldSpec(
+          name: 'dob',
+          label: 'Date of birth',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.todayIso()) >= 0) ? 'Date of birth must be in the past.' : null,
+        ),
         const FormFieldSpec(
           name: 'gender',
           label: 'Gender',
@@ -1106,30 +1162,54 @@ class _AdminAdmissionsScreenState extends State<AdminAdmissionsScreen> {
                       children: [
                         if (st == 'applied') ...[
                           FilledButton(
-                            onPressed: () async {
-                              try {
+                            onPressed: () => showConfirmDialog(
+                              context,
+                              title: 'Accept application?',
+                              message: 'Accept ${r['applicantName']} for ${r['classLabel']}? You can enrol the student in the next step.',
+                              confirmLabel: 'Accept',
+                              onConfirm: () async {
                                 await widget.session.call('setAdmissionStatus', [r['id'], 'accepted']);
                                 appToast.success('Application accepted');
                                 await _load();
-                              } catch (e) {
-                                appToast.error(e.toString());
-                              }
-                            },
+                              },
+                            ),
                             child: const Text('Accept'),
                           ),
                           OutlinedButton(
-                            onPressed: () async {
-                              try {
-                                await widget.session.call('setAdmissionStatus', [r['id'], 'rejected']);
+                            style: OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad),
+                            onPressed: () => showFormDialog(
+                              context,
+                              title: 'Reject application?',
+                              intro: 'Mark ${r['applicantName']} as not accepted. You can reopen it later if needed.',
+                              submitLabel: 'Reject application',
+                              initial: const {'note': ''},
+                              fields: const [
+                                FormFieldSpec(name: 'note', label: 'Reason / office note', type: FieldType.textarea, maxLength: 250),
+                              ],
+                              onSubmit: (v) async {
+                                await widget.session.call('setAdmissionStatus', [r['id'], 'rejected', v['note'] ?? '']);
                                 appToast.warning('Application rejected');
                                 await _load();
-                              } catch (e) {
-                                appToast.error(e.toString());
-                              }
-                            },
+                              },
+                            ),
                             child: const Text('Reject'),
                           ),
                         ],
+                        if (st == 'rejected')
+                          OutlinedButton(
+                            onPressed: () => showConfirmDialog(
+                              context,
+                              title: 'Re-open application?',
+                              message: 'Move ${r['applicantName']} back to Pending decision?',
+                              confirmLabel: 'Re-open',
+                              onConfirm: () async {
+                                await widget.session.call('setAdmissionStatus', [r['id'], 'applied']);
+                                appToast.success('Application re-opened');
+                                await _load();
+                              },
+                            ),
+                            child: const Text('Re-open'),
+                          ),
                         if (st == 'accepted')
                           FilledButton(
                             onPressed: () async {

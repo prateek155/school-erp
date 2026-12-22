@@ -246,7 +246,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 20),
           const Text(
-            'Secured with Firebase Auth, FCM Push & Neon PostgreSQL.',
+            'Encrypted multi-school workspace with strict data isolation.',
             style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
           ),
         ],
@@ -317,9 +317,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   TextField(
                     controller: _idCtrl,
+                    maxLength: 254,
                     decoration: InputDecoration(
                       labelText: 'User ID or Email',
                       hintText: placeholder,
+                      counterText: '',
                       prefixIcon: const Icon(Icons.person_outline, size: 19),
                     ),
                     onSubmitted: (_) => _submit(),
@@ -328,10 +330,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(
                     controller: _pwCtrl,
                     obscureText: _obscure,
+                    maxLength: 128,
                     decoration: InputDecoration(
                       labelText: 'Password',
+                      counterText: '',
                       prefixIcon: const Icon(Icons.lock_outline, size: 19),
                       suffixIcon: IconButton(
+                        tooltip: _obscure ? 'Show password' : 'Hide password',
                         icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
@@ -348,6 +353,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                   const SizedBox(height: 18),
                   FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                     onPressed: _busy ? null : _submit,
                     child: Text(_busy ? 'Signing in…' : 'Sign in'),
                   ),

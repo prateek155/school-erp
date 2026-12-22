@@ -210,6 +210,7 @@ export interface Invoice {
 export interface Announcement {
   id: ID; schoolId: ID; title: string; body: string; audience: 'everyone' | 'staff' | 'families';
   classId: ID | null; createdBy: string; createdAt: string;
+  expiresOn?: string | null; updatedAt?: string;
 }
 
 export interface ThreadMessage { by: string; byRole: Role; userId: ID; at: string; body: string }

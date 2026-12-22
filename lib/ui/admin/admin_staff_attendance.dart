@@ -153,7 +153,7 @@ class _AdminStaffAttendanceScreenState extends State<AdminStaffAttendanceScreen>
       intro: '${Formatting.fmtDate(req['date'] as String?)} (${req['session']}) · Reason: ${req['reason']}',
       initial: const {'note': ''},
       submitLabel: decision == 'approved' ? 'Approve request' : 'Refuse request',
-      fields: const [FormFieldSpec(name: 'note', label: 'Decision note (optional)', type: FieldType.textarea)],
+      fields: const [FormFieldSpec(name: 'note', label: 'Decision note', type: FieldType.textarea, maxLength: 250)],
       onSubmit: (v) async {
         await widget.session.call('decideStaffRequest', [req['id'], decision, v['note'] ?? '']);
         appToast.success('Request $decision and teacher notified');
@@ -255,7 +255,7 @@ class _AdminStaffAttendanceScreenState extends State<AdminStaffAttendanceScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(
-            title: 'Staff attendance & kiosks',
+            title: widget.session.hasModule('face_attendance') ? 'Staff attendance & kiosks' : 'Staff attendance',
             subtitle: '${Formatting.fmtDate(_from)} – ${Formatting.fmtDate(_to)}',
             actions: [
               OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh')),
@@ -299,7 +299,7 @@ class _AdminStaffAttendanceScreenState extends State<AdminStaffAttendanceScreen>
           ),
           const SizedBox(height: 16),
           PanelCard(
-            title: 'Staff summary ($_from to $_to)',
+            title: 'Staff summary (${Formatting.fmtDate(_from)} – ${Formatting.fmtDate(_to)})',
             flush: true,
             child: ResponsiveTable<Map<String, dynamic>>(
               rows: staffRows,
@@ -322,10 +322,11 @@ class _AdminStaffAttendanceScreenState extends State<AdminStaffAttendanceScreen>
                     return Text(sm['percent'] != null ? '${sm['percent']}%' : '—');
                   },
                 ),
-                TableCol(
-                  head: 'Face enrolled',
-                  cell: (r) => StatusBadge(value: r['faceEnrolled'] == true ? 'active' : 'off', labelOverride: r['faceEnrolled'] == true ? 'Enrolled' : 'No'),
-                ),
+                if (widget.session.hasModule('face_attendance'))
+                  TableCol(
+                    head: 'Face enrolled',
+                    cell: (r) => StatusBadge(value: r['faceEnrolled'] == true ? 'active' : 'off', labelOverride: r['faceEnrolled'] == true ? 'Enrolled' : 'No'),
+                  ),
                 TableCol(head: '', cell: (r) => TextButton(onPressed: () => _markManual(r['teacherId'] as String), child: const Text('Mark'))),
               ],
             ),

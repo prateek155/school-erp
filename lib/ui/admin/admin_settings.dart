@@ -20,6 +20,9 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
   List<Map<String, dynamic>> _users = [];
   List<Map<String, dynamic>> _classes = [];
   String _roleFilter = '';
+  String _search = '';
+  int _page = 0;
+  static const int _pageSize = 25;
   String? _error;
   bool _loading = true;
 
@@ -77,7 +80,18 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
   @override
   Widget build(BuildContext context) {
     final meId = widget.session.me?.user.id;
-    final filtered = _users.where((u) => _roleFilter.isEmpty || u['role'] == _roleFilter).toList();
+    final q = _search.trim().toLowerCase();
+    final filtered = _users.where((u) {
+      if (_roleFilter.isNotEmpty && u['role'] != _roleFilter) return false;
+      if (q.isNotEmpty) {
+        final hay = '${u['name'] ?? ''} ${u['loginId'] ?? ''} ${u['email'] ?? ''} ${u['linked'] ?? ''}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+    final totalPages = filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ _pageSize) + 1;
+    final currentPage = _page.clamp(0, totalPages - 1);
+    final pageRows = filtered.skip(currentPage * _pageSize).take(_pageSize).toList();
 
     return AsyncPanel<List<Map<String, dynamic>>>(
       loading: _loading,
@@ -89,8 +103,21 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
         children: [
           PageHeader(
             title: 'Accounts & access',
-            subtitle: '${_users.length} user accounts across roles',
+            subtitle: '${filtered.length} of ${_users.length} user accounts',
             actions: [
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  decoration: const InputDecoration(
+                    hintText: 'Search name, sign-in ID, email…',
+                    prefixIcon: Icon(Icons.search, size: 18),
+                  ),
+                  onChanged: (v) => setState(() {
+                    _search = v;
+                    _page = 0;
+                  }),
+                ),
+              ),
               CompactSelect(
                 width: 190,
                 value: _roleFilter,
@@ -101,54 +128,85 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                   DropdownMenuItem(value: 'parent', child: Text('Parent')),
                   DropdownMenuItem(value: 'student', child: Text('Student')),
                 ],
-                onChanged: (v) => setState(() => _roleFilter = v ?? ''),
+                onChanged: (v) => setState(() {
+                  _roleFilter = v ?? '';
+                  _page = 0;
+                }),
               ),
             ],
           ),
           PanelCard(
             flush: true,
-            child: ResponsiveTable<Map<String, dynamic>>(
-              rows: filtered,
-              empty: const EmptyState(title: 'No matching accounts'),
-              cols: [
-                TableCol(head: 'Name', lead: true, cell: (u) => Text(u['name'] as String? ?? '')),
-                TableCol(head: 'Role', cell: (u) => StatusBadge(value: u['role'] as String? ?? '')),
-                TableCol(head: 'Login ID', cell: (u) => Text(u['loginId'] as String? ?? '')),
-                TableCol(head: 'Email', cell: (u) => Text(u['email'] as String? ?? '')),
-                TableCol(head: 'Linked', cell: (u) => Text(u['linked'] as String? ?? '—')),
-                TableCol(head: 'Status', cell: (u) => StatusBadge(value: u['active'] == true ? 'active' : 'suspended', labelOverride: u['active'] == true ? 'Active' : 'Disabled')),
-                TableCol(
-                  head: 'Actions',
-                  cell: (u) {
-                    final active = u['active'] == true;
-                    final isSelf = u['id'] == meId;
-                    return Wrap(
-                      spacing: 6,
-                      children: [
-                        if (u['role'] == 'teacher')
-                          OutlinedButton(onPressed: () => _editExtraAccess(u), child: const Text('Extra classes')),
-                        if (!isSelf)
-                          OutlinedButton(
-                            onPressed: () => showConfirmDialog(
-                              context,
-                              title: active ? 'Deactivate account?' : 'Reactivate account?',
-                              message: active
-                                  ? 'Deactivate ${u['name']}? They will immediately lose access to Kaksha ERP.'
-                                  : 'Restore sign-in access for ${u['name']}?',
-                              confirmLabel: active ? 'Deactivate' : 'Reactivate',
-                              danger: active,
-                              onConfirm: () async {
-                                await widget.session.call('setUserActive', [u['id'], !active]);
-                                appToast.success(active ? 'Account deactivated' : 'Account reactivated');
-                                await _load();
-                              },
-                            ),
-                            child: Text(active ? 'Deactivate' : 'Reactivate'),
-                          ),
-                      ],
-                    );
-                  },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ResponsiveTable<Map<String, dynamic>>(
+                  rows: pageRows,
+                  empty: const EmptyState(title: 'No matching accounts'),
+                  cols: [
+                    TableCol(head: 'Name', lead: true, cell: (u) => Text(u['name'] as String? ?? '')),
+                    TableCol(head: 'Role', cell: (u) => StatusBadge(value: u['role'] as String? ?? '')),
+                    TableCol(head: 'Sign-in ID', cell: (u) => SelectableText(u['loginId'] as String? ?? '')),
+                    TableCol(head: 'Email', cell: (u) => Text(((u['email'] as String?) ?? '').isNotEmpty ? u['email'] as String : 'Not linked')),
+                    TableCol(head: 'Linked', cell: (u) => Text(u['linked'] as String? ?? '—')),
+                    TableCol(head: 'Status', cell: (u) => StatusBadge(value: u['active'] == true ? 'active' : 'suspended', labelOverride: u['active'] == true ? 'Active' : 'Disabled')),
+                    TableCol(
+                      head: 'Actions',
+                      cell: (u) {
+                        final active = u['active'] == true;
+                        final isSelf = u['id'] == meId;
+                        return Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (u['role'] == 'teacher')
+                              OutlinedButton(onPressed: () => _editExtraAccess(u), child: const Text('Extra classes')),
+                            if (!isSelf)
+                              OutlinedButton(
+                                style: active ? OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad) : null,
+                                onPressed: () => showConfirmDialog(
+                                  context,
+                                  title: active ? 'Deactivate account?' : 'Reactivate account?',
+                                  message: active
+                                      ? 'Deactivate ${u['name']}? They will immediately lose access to Kaksha ERP.'
+                                      : 'Restore sign-in access for ${u['name']}?',
+                                  confirmLabel: active ? 'Deactivate' : 'Reactivate',
+                                  danger: active,
+                                  onConfirm: () async {
+                                    await widget.session.call('setUserActive', [u['id'], !active]);
+                                    appToast.success(active ? 'Account deactivated' : 'Account reactivated');
+                                    await _load();
+                                  },
+                                ),
+                                child: Text(active ? 'Deactivate' : 'Reactivate'),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
                 ),
+                if (totalPages > 1)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: const BoxDecoration(border: Border(top: BorderSide(color: KakshaColors.ruleSoft))),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Text('Page ${currentPage + 1} of $totalPages', style: const TextStyle(fontSize: 13, color: KakshaColors.muted)),
+                        const SizedBox(width: 12),
+                        OutlinedButton(
+                          onPressed: currentPage > 0 ? () => setState(() => _page = currentPage - 1) : null,
+                          child: const Text('Previous'),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: currentPage + 1 < totalPages ? () => setState(() => _page = currentPage + 1) : null,
+                          child: const Text('Next'),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -284,20 +342,47 @@ class _AdminCalendarsScreenState extends State<AdminCalendarsScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          PanelCard(
-            title: 'Scheduled events (${_events.length})',
-            flush: true,
-            child: ResponsiveTable<Map<String, dynamic>>(
-              rows: _events,
-              empty: const EmptyState(title: 'No calendar events yet'),
-              cols: [
-                TableCol(head: 'Date', cell: (e) => Text(Formatting.fmtDate(e['date'] as String?))),
-                TableCol(head: 'Title', lead: true, cell: (e) => Text(e['title'] as String? ?? '')),
-                TableCol(head: 'Calendar', cell: (e) => StatusBadge(value: e['calendar'] as String? ?? 'teacher')),
-                TableCol(head: 'Type', cell: (e) => StatusBadge(value: e['type'] as String? ?? 'event')),
-                TableCol(head: 'Added by', cell: (e) => Text(e['createdBy'] as String? ?? '—')),
-              ],
-            ),
+          Builder(
+            builder: (context) {
+              // Merge identical (date, title, type) entries created across both Teacher & Student calendars (UI-12).
+              final merged = <String, Map<String, dynamic>>{};
+              for (final ev in _events) {
+                final key = '${ev['date']}|${ev['title']}|${ev['type']}';
+                final prev = merged[key];
+                if (prev == null) {
+                  merged[key] = {...ev, 'calendars': [ev['calendar'] as String? ?? 'teacher']};
+                } else {
+                  final cals = List<String>.from(prev['calendars'] as List);
+                  final nextCal = ev['calendar'] as String? ?? 'teacher';
+                  if (!cals.contains(nextCal)) cals.add(nextCal);
+                  prev['calendars'] = cals;
+                }
+              }
+              final displayEvents = merged.values.toList();
+              return PanelCard(
+                title: 'Scheduled events (${displayEvents.length})',
+                flush: true,
+                child: ResponsiveTable<Map<String, dynamic>>(
+                  rows: displayEvents,
+                  empty: const EmptyState(title: 'No calendar events yet'),
+                  cols: [
+                    TableCol(head: 'Date', cell: (e) => Text(Formatting.fmtDate(e['date'] as String?))),
+                    TableCol(head: 'Title', lead: true, cell: (e) => Text(e['title'] as String? ?? '')),
+                    TableCol(
+                      head: 'Calendar',
+                      cell: (e) {
+                        final cals = List<String>.from((e['calendars'] as List<dynamic>?) ?? ['teacher']);
+                        return cals.length > 1
+                            ? const StatusBadge(value: 'info', labelOverride: 'Teacher & Student')
+                            : StatusBadge(value: cals.first);
+                      },
+                    ),
+                    TableCol(head: 'Type', cell: (e) => StatusBadge(value: e['type'] as String? ?? 'event')),
+                    TableCol(head: 'Added by', cell: (e) => Text(e['createdBy'] as String? ?? '—')),
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -441,10 +526,21 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
       context,
       title: 'Add academic year',
       initial: const {'name': '2027–28', 'start': '2027-04-01', 'end': '2028-03-31'},
-      fields: const [
-        FormFieldSpec(name: 'name', label: 'Academic year label', requiredField: true),
-        FormFieldSpec(name: 'start', label: 'Start date', type: FieldType.date, requiredField: true),
-        FormFieldSpec(name: 'end', label: 'End date', type: FieldType.date, requiredField: true),
+      fields: [
+        const FormFieldSpec(name: 'name', label: 'Academic year label', requiredField: true, maxLength: 32),
+        const FormFieldSpec(name: 'start', label: 'Start date', type: FieldType.date, requiredField: true),
+        FormFieldSpec(
+          name: 'end',
+          label: 'End date',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, all) {
+            final start = (all['start'] ?? '').toString().trim();
+            final end = (v ?? '').toString().trim();
+            if (start.isNotEmpty && end.compareTo(start) <= 0) return 'End date must be after start date.';
+            return null;
+          },
+        ),
       ],
       onSubmit: (v) async {
         await widget.session.call('saveYear', [v]);
@@ -731,7 +827,7 @@ class _AdminAuditScreenState extends State<AdminAuditScreen> {
               empty: const EmptyState(title: 'No audit entries yet'),
               cols: [
                 TableCol(head: 'When', cell: (r) => Text(Formatting.fmtDateTime(r['at'] as String?))),
-                TableCol(head: 'Who', lead: true, cell: (r) => Text('${r['actorName'] ?? ''} (${r['actorRole'] ?? ''})')),
+                TableCol(head: 'Who', lead: true, cell: (r) => Text('${r['actorName'] ?? r['actor'] ?? 'Staff'} (${r['actorRole'] ?? ''})')),
                 TableCol(head: 'Action', cell: (r) => StatusBadge(value: r['action'] as String? ?? '')),
                 TableCol(head: 'Detail', cell: (r) => Text(r['detail'] as String? ?? '—')),
               ],

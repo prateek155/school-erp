@@ -114,11 +114,13 @@ function reportCardFor(ctx: Ctx, exam: Exam, studentId: ID, includeLogo = true) 
 function noticesFor(ctx: Ctx, studentId?: ID) {
   const { user } = ctx;
   const idx = getIndex(ctx);
+  const today = todayISO();
   const all = idx.announcements.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   if (user.role === 'admin') return all;
+  const activeOnly = all.filter((a) => !a.expiresOn || a.expiresOn >= today);
   const classes = studentId ? new Set([assertStudent(ctx, studentId).classId]) : idx.scopeClassIds(user);
   const audiences: Announcement['audience'][] = user.role === 'teacher' ? ['everyone', 'staff', 'families'] : ['everyone', 'families'];
-  return all.filter((a) => audiences.includes(a.audience) && (a.classId === null || classes.has(a.classId)));
+  return activeOnly.filter((a) => audiences.includes(a.audience) && (a.classId === null || classes.has(a.classId)));
 }
 
 function threadVisible(ctx: Ctx, t: Thread) {
@@ -325,9 +327,10 @@ export const modules = {
     if (!cls) throw notFound('Class');
     if (!school.settings.workingDays.includes(d.day) || !school.settings.periods.some((p) => p.n === d.period)) throw new ApiError('invalid', 'That day or period is not part of the school week.');
     const previous = idx.timetableForClass(d.classId).find((s) => s.day === d.day && s.period === d.period);
-    const others = idx.timetable.filter((s) => !(s.classId === d.classId && s.day === d.day && s.period === d.period));
+    const othersAllSchools = db.timetable.filter((s) => !(s.schoolId === school.id && s.classId === d.classId && s.day === d.day && s.period === d.period));
+    const schoolOthers = othersAllSchools.filter((s) => s.schoolId === school.id);
     if (d.subjectId) {
-      const clash = others.find((s) => s.day === d.day && s.period === d.period && s.teacherId === d.teacherId);
+      const clash = schoolOthers.find((s) => s.day === d.day && s.period === d.period && s.teacherId === d.teacherId);
       const teacher = idx.teacherById(d.teacherId);
       check({
         subjectId: idx.subjectById(d.subjectId) ? false : 'Choose a subject.',
@@ -335,22 +338,65 @@ export const modules = {
           ? 'Choose an active faculty member for this subject.'
           : clash ? `${teacherName(ctx, d.teacherId)} is already teaching ${label(classOf(ctx, clash.classId))} in this period.` : false,
       });
-      others.push({ id: nid(db, 'tt'), schoolId: school.id, classId: d.classId, day: d.day, period: d.period, subjectId: d.subjectId, teacherId: d.teacherId });
+      othersAllSchools.push({ id: nid(db, 'tt'), schoolId: school.id, classId: d.classId, day: d.day, period: d.period, subjectId: d.subjectId, teacherId: d.teacherId });
       // Sync teaching assignment for (classId, subjectId) -> timetable teachers (automatically replacing swapped-out faculty).
-      const activeTeacherIds = new Set(others.filter((s) => s.classId === d.classId && s.subjectId === d.subjectId).map((s) => s.teacherId));
+      const activeTeacherIds = new Set(othersAllSchools.filter((s) => s.schoolId === school.id && s.classId === d.classId && s.subjectId === d.subjectId).map((s) => s.teacherId));
       db.teaching = db.teaching.filter((t) => !(t.schoolId === school.id && t.classId === d.classId && t.subjectId === d.subjectId && !activeTeacherIds.has(t.teacherId)));
       if (!db.teaching.some((t) => t.schoolId === school.id && t.classId === d.classId && t.subjectId === d.subjectId && t.teacherId === d.teacherId)) {
         db.teaching.push({ id: nid(db, 'tg'), schoolId: school.id, classId: d.classId, subjectId: d.subjectId, teacherId: d.teacherId });
       }
     } else if (previous) {
       // Cleared slot: remove stale teaching assignment if no timetable periods remain for previous (classId, subjectId, teacherId).
-      const stillScheduled = others.some((s) => s.classId === d.classId && s.subjectId === previous.subjectId && s.teacherId === previous.teacherId);
+      const stillScheduled = schoolOthers.some((s) => s.classId === d.classId && s.subjectId === previous.subjectId && s.teacherId === previous.teacherId);
       if (!stillScheduled) {
         db.teaching = db.teaching.filter((t) => !(t.schoolId === school.id && t.classId === d.classId && t.subjectId === previous.subjectId && t.teacherId === previous.teacherId));
       }
     }
-    db.timetable = others;
+    db.timetable = othersAllSchools;
     log(db, user, 'school', school.id, 'Changed timetable', `${label(cls)}, day ${d.day}, period ${d.period}`);
+  }),
+
+  copyTimetable: (token: string | null, fromClassId: ID, toClassId: ID) => run(async () => {
+    const ctx = await authorize(token, STAFF, 'timetable');
+    const { db, user, school } = ctx;
+    if (!editsTimetable(user, school)) {
+      throw new ApiError('forbidden', 'Only the teacher assigned to the teacher calendar can change the timetable.');
+    }
+    const idx = getIndex(ctx);
+    const fromCls = idx.classById(fromClassId);
+    const toCls = idx.classById(toClassId);
+    if (!fromCls || !toCls) throw notFound('Class');
+    if (fromClassId === toClassId) throw new ApiError('invalid', 'Choose two different classes.');
+    const sourceSlots = idx.timetableForClass(fromClassId);
+    if (!sourceSlots.length) throw new ApiError('invalid', `${label(fromCls)} does not have any timetable periods to copy.`);
+    const otherClasses = db.timetable.filter((s) => !(s.schoolId === school.id && s.classId === toClassId));
+    const clashes: string[] = [];
+    const copiedSlots = [];
+    for (const src of sourceSlots) {
+      const clash = otherClasses.find((s) => s.schoolId === school.id && s.day === src.day && s.period === src.period && s.teacherId === src.teacherId);
+      if (clash) {
+        clashes.push(`Day ${src.day} P${src.period} (${teacherName(ctx, src.teacherId)})`);
+        continue;
+      }
+      copiedSlots.push({
+        id: nid(db, 'tt'), schoolId: school.id, classId: toClassId, day: src.day, period: src.period,
+        subjectId: src.subjectId, teacherId: src.teacherId,
+      });
+    }
+    if (!copiedSlots.length && clashes.length) {
+      throw new ApiError('invalid', `All periods conflict with existing teacher schedules: ${clashes.slice(0, 3).join(', ')}.`);
+    }
+    db.timetable = [...otherClasses, ...copiedSlots];
+    db.teaching = db.teaching.filter((t) => !(t.schoolId === school.id && t.classId === toClassId));
+    const pairs = new Set<string>();
+    for (const slot of copiedSlots) {
+      const key = `${slot.subjectId}|${slot.teacherId}`;
+      if (pairs.add(key)) {
+        db.teaching.push({ id: nid(db, 'tg'), schoolId: school.id, classId: toClassId, subjectId: slot.subjectId, teacherId: slot.teacherId });
+      }
+    }
+    log(db, user, 'school', school.id, 'Copied timetable', `${label(fromCls)} → ${label(toCls)} (${copiedSlots.length} periods)`);
+    return { copied: copiedSlots.length, skippedClashes: clashes.length };
   }),
 
   // ── Exams and results ──
@@ -627,12 +673,36 @@ export const modules = {
     return noticesFor(ctx, studentId).map((a) => ({ ...a, classLabel: a.classId ? label(classOf(ctx, a.classId)) : '' }));
   }),
 
-  saveAnnouncement: (token: string | null, d: { title: string; body: string; audience: Announcement['audience']; classId: ID | '' }) => run(async () => {
+  saveAnnouncement: (token: string | null, d: { title: string; body: string; audience: Announcement['audience']; classId: ID | ''; expiresOn?: string | null }, id?: ID) => run(async () => {
     const ctx = await authorize(token, ['admin'], 'communication');
     const { db, user, school } = ctx;
     const idx = getIndex(ctx);
-    check({ title: need(d.title, 'a title'), body: need(d.body, 'the notice text'), classId: d.classId && !idx.classById(d.classId) ? 'Choose a class from this school.' : false });
-    const a: Announcement = { id: nid(db, 'ann'), schoolId: school.id, title: str(d.title), body: str(d.body), audience: d.audience || 'everyone', classId: d.classId || null, createdBy: user.name, createdAt: nowISO() };
+    const exp = str(d.expiresOn);
+    check({
+      title: need(d.title, 'a title'),
+      body: need(d.body, 'the notice text'),
+      classId: d.classId && !idx.classById(d.classId) ? 'Choose a class from this school.' : false,
+      expiresOn: exp && !isValidDate(exp) ? 'Use YYYY-MM-DD for expiry date.' : false,
+    });
+    if (id) {
+      const existing = idx.announcements.find((x) => x.id === id);
+      if (!existing) throw notFound('Notice');
+      Object.assign(existing, {
+        title: str(d.title),
+        body: str(d.body),
+        audience: d.audience || 'everyone',
+        classId: d.classId || null,
+        expiresOn: exp || null,
+        updatedAt: nowISO(),
+      });
+      log(db, user, 'school', school.id, 'Updated notice', existing.title);
+      return existing;
+    }
+    const a: Announcement = {
+      id: nid(db, 'ann'), schoolId: school.id, title: str(d.title), body: str(d.body),
+      audience: d.audience || 'everyone', classId: d.classId || null, createdBy: user.name, createdAt: nowISO(),
+      expiresOn: exp || null,
+    };
     db.announcements.push(a);
     log(db, user, 'school', school.id, 'Published notice', a.title);
 
@@ -902,9 +972,9 @@ export const modules = {
   }),
 
   // ── Standard exports ──
-  exportData: (token: string | null, kind: 'students' | 'guardians' | 'attendance' | 'invoices' | 'results', examId?: ID) => read(async () => {
+  exportData: (token: string | null, kind: 'students' | 'guardians' | 'attendance' | 'invoices' | 'results', examId?: ID) => run(async () => {
     const ctx = await authorize(token, ['admin']);
-    const { school } = ctx;
+    const { db, user, school } = ctx;
     const idx = getIndex(ctx);
     type Row = Record<string, string | number>;
     let rows: Row[] = [];
@@ -924,6 +994,7 @@ export const modules = {
       if (!e) throw new ApiError('invalid', 'Choose an exam to export.');
       rows = e.classIds.flatMap((c) => enrolled(ctx, c).map((s) => { const r = reportCardFor(ctx, e, s.id, false); return { Exam: e.name, Class: r.student.classLabel, 'Roll no.': s.rollNo, Name: s.name, ...Object.fromEntries(r.rows.map((x) => [x.subject, x.score ?? ''])), Total: r.total, 'Out of': r.max, '%': r.percent ?? '', Grade: r.grade }; }));
     }
+    log(db, user, 'school', school.id, 'Exported CSV report', `${kind} (${rows.length} rows)`);
     return { filename: `${school.code.toLowerCase()}-${kind}-${todayISO()}.csv`, rows };
   }),
 };

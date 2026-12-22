@@ -144,7 +144,7 @@ class AuthService {
 
   static String _friendlyAuthError(FirebaseAuthException e) {
     return switch (e.code) {
-      'user-not-found' || 'wrong-password' || 'invalid-credential' => 'That ID/email and password do not match an account.',
+      'user-not-found' || 'wrong-password' || 'invalid-credential' => 'Sign-in failed. Check your User ID or email and password, or contact your school office.',
       'user-disabled' => 'This account has been deactivated. Contact your school office.',
       'too-many-requests' => 'Too many attempts. Please wait a few minutes and try again.',
       'weak-password' => 'Choose a stronger password (at least 8 characters with a letter and a number).',

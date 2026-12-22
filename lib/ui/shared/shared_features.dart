@@ -991,8 +991,58 @@ class _NoticesPanelState extends State<NoticesPanel> {
     }
   }
 
+  Future<void> _openNoticeForm([Map<String, dynamic>? existing]) async {
+    await showFormDialog(
+      context,
+      title: existing == null ? 'Publish notice' : 'Edit notice',
+      submitLabel: existing == null ? 'Publish & notify' : 'Save changes',
+      initial: {
+        'title': existing?['title'] ?? '',
+        'body': existing?['body'] ?? '',
+        'audience': existing?['audience'] ?? 'everyone',
+        'classId': existing?['classId'] ?? '',
+        'expiresOn': existing?['expiresOn'] ?? '',
+      },
+      fields: [
+        const FormFieldSpec(name: 'title', label: 'Title', requiredField: true, maxLength: 140),
+        const FormFieldSpec(name: 'body', label: 'Notice text', type: FieldType.textarea, requiredField: true, maxLength: 2000),
+        FormFieldSpec(
+          name: 'audience',
+          label: 'Who should see it',
+          type: FieldType.select,
+          requiredField: true,
+          options: _audiences.entries.map((e) => FieldOption(value: e.key, label: e.value)).toList(),
+        ),
+        FormFieldSpec(
+          name: 'classId',
+          label: 'Limit to one class',
+          type: FieldType.select,
+          options: _classes,
+          hint: 'Leave empty for the whole school.',
+        ),
+        FormFieldSpec(
+          name: 'expiresOn',
+          label: 'Expires on',
+          type: FieldType.date,
+          hint: 'Leave empty if notice should remain visible.',
+          validator: (v, _) {
+            final s = (v ?? '').toString().trim();
+            if (s.isNotEmpty && s.compareTo(Formatting.todayIso()) < 0) return 'Expiry date cannot be in the past.';
+            return null;
+          },
+        ),
+      ],
+      onSubmit: (v) async {
+        await widget.session.call('saveAnnouncement', [v, if (existing != null) existing['id']]);
+        appToast.success(existing == null ? 'Notice published & FCM alerts dispatched' : 'Notice updated');
+        await _load();
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final today = Formatting.todayIso();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1049,35 +1099,7 @@ class _NoticesPanelState extends State<NoticesPanel> {
               ),
             if (widget.manage)
               FilledButton.icon(
-                onPressed: () => showFormDialog(
-                  context,
-                  title: 'Publish notice',
-                  submitLabel: 'Publish & notify',
-                  initial: {'title': '', 'body': '', 'audience': 'everyone', 'classId': ''},
-                  fields: [
-                    const FormFieldSpec(name: 'title', label: 'Title', requiredField: true),
-                    const FormFieldSpec(name: 'body', label: 'Notice text', type: FieldType.textarea, requiredField: true),
-                    FormFieldSpec(
-                      name: 'audience',
-                      label: 'Who should see it',
-                      type: FieldType.select,
-                      requiredField: true,
-                      options: _audiences.entries.map((e) => FieldOption(value: e.key, label: e.value)).toList(),
-                    ),
-                    FormFieldSpec(
-                      name: 'classId',
-                      label: 'Limit to one class',
-                      type: FieldType.select,
-                      options: _classes,
-                      hint: 'Leave empty for the whole school.',
-                    ),
-                  ],
-                  onSubmit: (v) async {
-                    await widget.session.call('saveAnnouncement', [v]);
-                    appToast.success('Notice published & FCM alerts dispatched');
-                    await _load();
-                  },
-                ),
+                onPressed: () => _openNoticeForm(),
                 icon: const Icon(Icons.campaign_outlined, size: 16),
                 label: const Text('Publish notice'),
               ),
@@ -1102,7 +1124,17 @@ class _NoticesPanelState extends State<NoticesPanel> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(n['title'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                    Wrap(
+                                      spacing: 8,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        Text(n['title'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                        if ((n['expiresOn'] as String?)?.isNotEmpty == true)
+                                          (n['expiresOn'] as String).compareTo(today) < 0
+                                              ? const StatusBadge(value: 'cancelled', labelOverride: 'Expired')
+                                              : StatusBadge(value: 'info', labelOverride: 'Expires ${Formatting.fmtDate(n['expiresOn'] as String)}'),
+                                      ],
+                                    ),
                                     const SizedBox(height: 2),
                                     Text(
                                       '${Formatting.fmtDateTime(n['createdAt'] as String?)}, from ${n['createdBy']}'
@@ -1115,21 +1147,30 @@ class _NoticesPanelState extends State<NoticesPanel> {
                                 ),
                               ),
                               if (widget.manage)
-                                OutlinedButton(
-                                  style: OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad),
-                                  onPressed: () => showConfirmDialog(
-                                    context,
-                                    title: 'Remove this notice?',
-                                    message: '“${n['title']}” will no longer be shown to anyone.',
-                                    confirmLabel: 'Remove notice',
-                                    danger: true,
-                                    onConfirm: () async {
-                                      await widget.session.call('deleteAnnouncement', [n['id']]);
-                                      appToast.success('Notice removed');
-                                      await _load();
-                                    },
-                                  ),
-                                  child: const Text('Remove'),
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    OutlinedButton(
+                                      onPressed: () => _openNoticeForm(n),
+                                      child: const Text('Edit'),
+                                    ),
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(foregroundColor: KakshaColors.bad),
+                                      onPressed: () => showConfirmDialog(
+                                        context,
+                                        title: 'Remove this notice?',
+                                        message: '“${n['title']}” will no longer be shown to anyone.',
+                                        confirmLabel: 'Remove notice',
+                                        danger: true,
+                                        onConfirm: () async {
+                                          await widget.session.call('deleteAnnouncement', [n['id']]);
+                                          appToast.success('Notice removed');
+                                          await _load();
+                                        },
+                                      ),
+                                      child: const Text('Remove'),
+                                    ),
+                                  ],
                                 ),
                             ],
                           ),

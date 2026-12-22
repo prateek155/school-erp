@@ -12,7 +12,7 @@ import { cancelActiveSchoolFaceJobs } from './api.staff';
 import { closeSession, closeUserSessions, openSession } from './sessions';
 import { applySchoolLogo, cleanSchoolLogo, schoolLogoProblem } from './schoolLogo';
 import { defaultSettings } from './seed';
-import { check, countMarks, emailRule, inSchool, invoiceView, label, log, need, nid, read, run, str } from './util';
+import { check, classGradeRule, countMarks, inSchool, invoiceView, label, log, need, nid, phoneRule, read, run, str, subjectCodeRule, emailRule } from './util';
 
 const slug = (s: string) => {
   const clean = s.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
@@ -268,20 +268,21 @@ function normalDate(value: string | undefined): string {
 export const core = {
   /**
    * Resolves a user ID (e.g. ADM-1003 or DPS-T01@yourschool.edu) or email to the
-   * Firebase Auth email for a given portal, without disclosing whether inactive accounts exist.
+   * Firebase Auth email for a given portal, without leaking user names/IDs to unauthenticated callers.
    */
   resolveSignInEmail: (identifier: string, portal: Portal) => read(() => {
     const db = getDb();
     const g = getGlobalIndex(db);
     const q = str(identifier).trim().toLowerCase();
-    if (!q) throw new ApiError('invalid', 'Enter your User ID or email address.');
+    if (!q || q.length > 254) throw new ApiError('invalid', 'Enter a valid User ID or email address.');
     const user = g.userByIdentifier(q);
+    const genericDenied = 'Sign-in failed. Check your User ID or email and password, or contact your school office.';
     if (!user) {
-      throw new ApiError('unauthenticated', 'No active account matches that User ID or email.');
+      throw new ApiError('unauthenticated', genericDenied);
     }
     throwIfSuspended(user);
     if (!user.active) {
-      throw new ApiError('unauthenticated', 'No active account matches that User ID or email.');
+      throw new ApiError('unauthenticated', genericDenied);
     }
     if (portalOfRole(user.role) !== portal) {
       const info = portalInfo(portalOfRole(user.role));
@@ -291,7 +292,7 @@ export const core = {
     if (school?.status === 'suspended') {
       throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
     }
-    return { email: user.email, hasEmail: user.email.trim().length > 0, loginId: user.loginId, name: user.name };
+    return { email: user.email, hasEmail: user.email.trim().length > 0 };
   }),
 
   /** Verifies a Firebase ID token against the user's portal and school workspace status. */
@@ -306,6 +307,9 @@ export const core = {
     const school = getGlobalIndex(db).schoolById(user.schoolId) ?? null;
     if (school?.status === 'suspended') {
       throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
+    }
+    if (user.role === 'platform' || user.role === 'admin' || user.role === 'teacher') {
+      log(db, user, user.schoolId ? 'school' : 'platform', user.schoolId, 'Signed in', `${user.name} (${user.loginId})`);
     }
     return { user: publicUser(user), school, support: db.support };
   }),
@@ -326,6 +330,9 @@ export const core = {
     const school = g.schoolById(user.schoolId);
     if (school?.status === 'suspended') throw new ApiError('suspended', `${school.name} is suspended, so its accounts cannot sign in. Contact ${db.support.email}.`);
     const token = openSession(db, user.id);
+    if (user.role === 'platform' || user.role === 'admin' || user.role === 'teacher') {
+      log(db, user, user.schoolId ? 'school' : 'platform', user.schoolId, 'Signed in', `${user.name} (${user.loginId})`);
+    }
     return { token };
   }),
 
@@ -380,13 +387,10 @@ export const core = {
       throw new ApiError('invalid', 'That is not your current password.', { current: 'This is not your current password.' });
     }
     const staffManaged = user.role === 'teacher' || user.role === 'student';
-    const onceOnly = staffManaged || user.role === 'admin';
+    const onceOnly = staffManaged;
     const lastChanged = user.passwordChangedAt ? new Date(user.passwordChangedAt).getTime() : 0;
     if (onceOnly && !user.mustChangePassword && lastChanged) {
-      const who = user.role === 'admin'
-        ? 'the platform owner'
-        : 'the school office, or the appointed calendar and timetable faculty,';
-      throw new ApiError('invalid', `You have already set your own password. Ask ${who} to reset it.`);
+      throw new ApiError('invalid', 'You have already set your own password. Ask the school office, or the appointed calendar and timetable faculty, to reset it.');
     }
     const cooldownMs = PASSWORD_CHANGE_COOLDOWN_HOURS * 60 * 60 * 1000;
     if (!onceOnly && !user.mustChangePassword && lastChanged && Date.now() < lastChanged + cooldownMs) {
@@ -956,7 +960,7 @@ export const core = {
     check({
       ...studentRules(ctx, d),
       guardianName: need(d.guardianName, 'a parent or guardian’s name'),
-      guardianPhone: need(d.guardianPhone, 'a contact phone number'),
+      guardianPhone: phoneRule(d.guardianPhone, true),
       guardianEmail: emailRule(gEmail)
         || (gEmail && emailTakenGlobally(ctx.db, gEmail, matchedUserId) ? 'Another account already uses this guardian email address.' : false),
     });
@@ -1075,7 +1079,7 @@ export const core = {
     const cleanEmail = str(d.email).toLowerCase();
     check({
       name: need(d.name, 'the guardian’s name'),
-      phone: need(d.phone, 'a contact phone number'),
+      phone: phoneRule(d.phone, true),
       email: emailRule(cleanEmail) || (cleanEmail && emailTakenGlobally(db, cleanEmail, accountId) ? 'Another account already uses this email address.' : false),
       relation: need(d.relation, 'the relationship, such as Mother'),
     });
@@ -1133,10 +1137,16 @@ export const core = {
     const idx = getIndex(ctx);
     const accountId = id ? idx.userForTeacher(id)?.id : undefined;
     const cleanEmail = str(d.email).toLowerCase();
+    const maxJoinDate = addDays(todayISO(), 90);
     check({
       name: need(d.name, 'the teacher’s full name'),
       email: emailRule(cleanEmail, true) || (emailTakenGlobally(db, cleanEmail, accountId) ? 'Another account already uses this email address.' : false),
-      joinedOn: isValidDate(d.joinedOn) ? false : 'Enter the joining date.',
+      phone: phoneRule(d.phone, false),
+      joinedOn: !isValidDate(d.joinedOn)
+        ? 'Enter the joining date.'
+        : d.joinedOn > maxJoinDate
+          ? 'Joining date cannot be more than 90 days in the future.'
+          : false,
       employeeNo: need(d.employeeNo, 'an employee number') || (/[@\s]/.test(str(d.employeeNo)) ? 'The employee number cannot contain spaces or @.' : idx.teachers.some((t) => t.employeeNo === str(d.employeeNo) && t.id !== id) ? 'Another teacher already has this employee number.' : loginIdTaken(ctx, str(d.employeeNo), accountId) ? 'Another account already uses this employee number as its sign-in ID.' : false),
     });
     const vals = { name: str(d.name), email: cleanEmail, phone: str(d.phone), employeeNo: str(d.employeeNo), joinedOn: d.joinedOn, status: d.status || 'active' };
@@ -1211,7 +1221,10 @@ export const core = {
     const idx = getIndex(ctx);
     const dup = idx.classes.some((c) => c.id !== id && c.grade.toLowerCase() === str(d.grade).toLowerCase() && c.section.toLowerCase() === str(d.section).toLowerCase());
     check({
-      grade: need(d.grade, 'the class name, such as Grade 6'), section: need(d.section, 'a section, such as A') || (dup ? 'This class and section already exist.' : false),
+      grade: classGradeRule(d.grade),
+      section: need(d.section, 'a section, such as A')
+        || (str(d.section).length > 8 ? 'Keep the section short (up to 8 characters).' : false)
+        || (dup ? 'This class and section already exist.' : false),
       classTeacherId: d.classTeacherId && !idx.teacherById(d.classTeacherId) ? 'Choose a teacher from this school.' : false,
     });
     const vals = { grade: str(d.grade), section: str(d.section).toUpperCase(), room: str(d.room), classTeacherId: d.classTeacherId || null };
@@ -1246,7 +1259,7 @@ export const core = {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
     const code = str(d.code).toUpperCase();
-    check({ name: need(d.name, 'the subject name'), code: need(code, 'a short code, such as MAT') || (getIndex(ctx).subjects.some((s) => s.code === code) ? 'Another subject already uses this code.' : false) });
+    check({ name: need(d.name, 'the subject name'), code: subjectCodeRule(code) || (getIndex(ctx).subjects.some((s) => s.code === code) ? 'Another subject already uses this code.' : false) });
     const s = { id: nid(db, 'sub'), schoolId: school.id, name: str(d.name), code };
     db.subjects.push(s);
     log(db, user, 'school', school.id, 'Added subject', s.name);
@@ -1294,8 +1307,14 @@ export const core = {
   }),
 
   saveYear: (token: string | null, d: { name: string; start: string; end: string }) => run(async () => {
-    const { db, user, school } = await authorize(token, ['admin']);
-    check({ name: need(d.name, 'a name, such as 2027–28'), start: isValidDate(d.start) ? false : 'Enter the first day.', end: !isValidDate(d.end) ? 'Enter the last day.' : d.end <= d.start ? 'The last day must be after the first day.' : false });
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const overlapping = isValidDate(d.start) && isValidDate(d.end) && getIndex(ctx).years.some((y) => d.start <= y.end && d.end >= y.start);
+    check({
+      name: need(d.name, 'a name, such as 2027–28'),
+      start: isValidDate(d.start) ? false : 'Enter the first day.',
+      end: !isValidDate(d.end) ? 'Enter the last day.' : d.end <= d.start ? 'The last day must be after the first day.' : overlapping ? 'These dates overlap an existing academic year.' : false,
+    });
     db.years.push({ id: nid(db, 'yr'), schoolId: school.id, name: str(d.name), start: d.start, end: d.end, current: false });
     log(db, user, 'school', school.id, 'Added academic year', str(d.name));
   }),
@@ -1321,9 +1340,12 @@ export const core = {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
     check({
-      applicantName: need(d.applicantName, 'the applicant’s full name'), dob: isValidDate(d.dob) && d.dob < todayISO() ? false : 'Enter a date of birth in the past.',
+      applicantName: need(d.applicantName, 'the applicant’s full name'),
+      dob: isValidDate(d.dob) && d.dob < todayISO() ? false : 'Enter a date of birth in the past.',
       classId: getIndex(ctx).classById(d.classId) ? false : 'Choose the class applied for.',
-      guardianName: need(d.guardianName, 'a parent or guardian’s name'), guardianPhone: need(d.guardianPhone, 'a contact phone number'), guardianEmail: emailRule(d.guardianEmail),
+      guardianName: need(d.guardianName, 'a parent or guardian’s name'),
+      guardianPhone: phoneRule(d.guardianPhone, true),
+      guardianEmail: emailRule(d.guardianEmail),
     });
     const a: Admission = { id: nid(db, 'adm'), schoolId: school.id, applicantName: str(d.applicantName), dob: d.dob, gender: d.gender || 'X', classId: d.classId, guardianName: str(d.guardianName), guardianRelation: str(d.guardianRelation) || 'Guardian', guardianPhone: str(d.guardianPhone), guardianEmail: str(d.guardianEmail), status: 'applied', appliedOn: todayISO(), note: str(d.note) };
     db.admissions.push(a);
@@ -1331,14 +1353,16 @@ export const core = {
     return a;
   }),
 
-  setAdmissionStatus: (token: string | null, id: ID, status: 'applied' | 'accepted' | 'rejected') => run(async () => {
+  setAdmissionStatus: (token: string | null, id: ID, status: 'applied' | 'accepted' | 'rejected', note?: string) => run(async () => {
     const ctx = await authorize(token, ['admin']);
     const { db, user, school } = ctx;
     const a = getIndex(ctx).admissionById(id);
     if (!a) throw notFound('Application');
     if (a.status === 'enrolled') throw new ApiError('invalid', 'This applicant is already enrolled.');
     a.status = status;
-    log(db, user, 'school', school.id, `Marked application as ${status}`, a.applicantName);
+    const cleanNote = str(note);
+    if (cleanNote) a.note = cleanNote;
+    log(db, user, 'school', school.id, `Marked application as ${status}`, `${a.applicantName}${cleanNote ? ` (${cleanNote})` : ''}`);
   }),
 
   enrollAdmission: (token: string | null, id: ID) => run(async () => {
@@ -1500,6 +1524,6 @@ export const core = {
 
   schoolAudit: (token: string | null) => read(async () => {
     const ctx = await authorize(token, ['admin']);
-    return getIndex(ctx).schoolAudit;
+    return getIndex(ctx).schoolAudit.map((a) => ({ ...a, actorName: a.actor }));
   }),
 };

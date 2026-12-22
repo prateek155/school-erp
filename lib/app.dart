@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/config.dart';
@@ -34,6 +35,9 @@ import 'ui/shared/shared_features.dart';
 
 Future<void> bootKakshaApp({PortalFlavor? forcedFlavor}) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
 
   final opts = AppConfig.firebaseOptions;
   if (opts != null && Firebase.apps.isEmpty) {

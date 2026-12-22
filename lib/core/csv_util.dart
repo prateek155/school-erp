@@ -106,8 +106,12 @@ class CsvUtil {
   }
 
   static String _csvCell(Object? value) {
-    final s = value?.toString() ?? '';
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+    var s = value?.toString() ?? '';
+    // Guard against spreadsheet CSV formula injection (=, +, -, @, tab, CR).
+    if (s.isNotEmpty && RegExp(r'^[=+\-@\t\r]').hasMatch(s.trimLeft())) {
+      s = "'$s";
+    }
+    if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
       return '"${s.replaceAll('"', '""')}"';
     }
     return s;

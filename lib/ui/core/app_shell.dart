@@ -69,14 +69,14 @@ const Map<String, List<NavGroupSpec>> kPortalNav = {
       NavItemSpec(to: '/admin/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees'),
       NavItemSpec(to: '/admin/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
       NavItemSpec(to: '/admin/requests', label: 'Requests from families', icon: Icons.forum_outlined, module: 'communication'),
-      NavItemSpec(to: '/admin/reports', label: 'Reports & export', icon: Icons.download_outlined),
+      NavItemSpec(to: '/admin/reports', label: 'Reports & CSV exports', icon: Icons.download_outlined),
     ]),
     NavGroupSpec(title: 'Administration', items: [
       NavItemSpec(to: '/admin/accounts', label: 'Accounts & access', icon: Icons.admin_panel_settings_outlined),
       NavItemSpec(to: '/admin/calendar', label: 'Calendars', icon: Icons.event_outlined),
       NavItemSpec(to: '/admin/settings', label: 'School settings', icon: Icons.settings_outlined),
-      NavItemSpec(to: '/admin/plan', label: 'Modules & plan', icon: Icons.extension_outlined),
-      NavItemSpec(to: '/admin/audit', label: 'Change history', icon: Icons.history),
+      NavItemSpec(to: '/admin/plan', label: 'Plan & modules', icon: Icons.extension_outlined),
+      NavItemSpec(to: '/admin/audit', label: 'School audit log', icon: Icons.history),
     ]),
   ],
   'teacher': [
@@ -130,6 +130,13 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   bool _forcedPromptShown = false;
+  final ScrollController _navScrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _navScrollCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -239,32 +246,37 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  children: [
-                    for (final g in groups) ...[
-                      if (g.items.any(itemVisible)) ...[
-                        if (g.title != null)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-                            child: Text(
-                              g.title!,
-                              style: const TextStyle(color: Color(0xFF9FB0CC), fontSize: 12, fontWeight: FontWeight.w600),
+                child: Scrollbar(
+                  controller: _navScrollCtrl,
+                  thumbVisibility: true,
+                  child: ListView(
+                    controller: _navScrollCtrl,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    children: [
+                      for (final g in groups) ...[
+                        if (g.items.any(itemVisible)) ...[
+                          if (g.title != null)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 3),
+                              child: Text(
+                                g.title!,
+                                style: const TextStyle(color: Color(0xFF9FB0CC), fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
                             ),
-                          ),
-                        for (final item in g.items.where(itemVisible))
-                          _NavTile(
-                            item: item,
-                            selected: widget.currentPath == item.to ||
-                                (item.to != '/${widget.portal}' && widget.currentPath.startsWith('${item.to}/')),
-                            onTap: () {
-                              if (inDrawer) Navigator.of(context).pop();
-                              context.go(item.to);
-                            },
-                          ),
+                          for (final item in g.items.where(itemVisible))
+                            _NavTile(
+                              item: item,
+                              selected: widget.currentPath == item.to ||
+                                  (item.to != '/${widget.portal}' && widget.currentPath.startsWith('${item.to}/')),
+                              onTap: () {
+                                if (inDrawer) Navigator.of(context).pop();
+                                context.go(item.to);
+                              },
+                            ),
+                        ],
                       ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               Container(
@@ -286,6 +298,7 @@ class _AppShellState extends State<AppShell> {
                     if (user.role == 'student') ...[
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(40),
                           foregroundColor: Colors.white,
                           backgroundColor: Colors.transparent,
                           side: const BorderSide(color: Color(0x59FFFFFF)),
@@ -300,6 +313,7 @@ class _AppShellState extends State<AppShell> {
                     ],
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(40),
                         foregroundColor: Colors.white,
                         backgroundColor: Colors.transparent,
                         side: const BorderSide(color: Color(0x59FFFFFF)),
@@ -313,6 +327,7 @@ class _AppShellState extends State<AppShell> {
                     const SizedBox(height: 8),
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(40),
                         foregroundColor: Colors.white,
                         backgroundColor: Colors.transparent,
                         side: const BorderSide(color: Color(0x59FFFFFF)),
@@ -423,7 +438,7 @@ class _NavTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.5),
             child: Row(
               children: [
                 Icon(item.icon, size: 18, color: selected ? const Color(0xFF93C5FD) : const Color(0xFFCBD5E1)),
@@ -625,8 +640,8 @@ Future<void> showChangePasswordDialog(
   bool forced = false,
 }) async {
   final user = session.me!.user;
-  final onceOnly = user.role == 'admin' || user.role == 'teacher' || user.role == 'student';
-  final resetBy = user.role == 'admin' ? 'the platform owner' : 'the school office or the calendar and timetable faculty';
+  final onceOnly = user.role == 'teacher' || user.role == 'student';
+  final resetBy = 'the school office or the calendar and timetable faculty';
   final lastChanged = user.passwordChangedAt != null ? DateTime.tryParse(user.passwordChangedAt!) : null;
   final locked = !forced && onceOnly && lastChanged != null;
   final cooling = !forced && !locked && lastChanged != null && lastChanged.add(const Duration(hours: 24)).isAfter(DateTime.now());

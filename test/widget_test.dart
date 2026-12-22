@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:kaksha_erp/app.dart';
+import 'package:kaksha_erp/core/csv_util.dart';
 import 'package:kaksha_erp/core/format.dart';
 import 'package:kaksha_erp/core/portal_flavor.dart';
 import 'package:kaksha_erp/data/repositories/session_controller.dart';
@@ -183,5 +184,63 @@ void main() {
     final utcFormatted = Formatting.fmtDateTime('2026-12-21T13:23:00.000Z');
     expect(utcFormatted, isNot('—'));
     expect(utcFormatted, contains('2026'));
+  });
+
+  test('CsvUtil prevents CSV formula injection while keeping regular values readable', () {
+    final csv = CsvUtil.toCsv([
+      {'Name': '=CMD("calc")', 'Phone': '+91 9876543210', 'Note': 'Safe value'},
+    ]);
+    expect(csv, contains("'=CMD"));
+    expect(csv, contains("'+91 9876543210"));
+    expect(csv, contains('Safe value'));
+  });
+
+  testWidgets('showFormDialog validates FieldType.phone and custom cross-field validators cleanly', (WidgetTester tester) async {
+    var submitted = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () {
+                showFormDialog(
+                  context,
+                  title: 'Test form',
+                  initial: const {'phone': '', 'start': '2026-05-10', 'end': '2026-05-01'},
+                  fields: [
+                    const FormFieldSpec(name: 'phone', label: 'Phone', type: FieldType.phone, requiredField: true),
+                    const FormFieldSpec(name: 'start', label: 'Start date', type: FieldType.date, requiredField: true),
+                    FormFieldSpec(
+                      name: 'end',
+                      label: 'End date',
+                      type: FieldType.date,
+                      requiredField: true,
+                      validator: (v, all) {
+                        if ((v ?? '').toString().compareTo((all['start'] ?? '').toString()) < 0) {
+                          return 'End date cannot be before start date.';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                  onSubmit: (_) async => submitted = true,
+                );
+              },
+              child: const Text('Open Form'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Form'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'abc');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter a valid phone number (7 to 15 digits).'), findsOneWidget);
+    expect(find.text('End date cannot be before start date.'), findsOneWidget);
+    expect(submitted, isFalse);
   });
 }

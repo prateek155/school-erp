@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
+import '../../core/theme.dart';
 import '../../core/toast.dart';
 import '../../data/repositories/session_controller.dart';
 import '../core/widgets.dart';
@@ -118,8 +119,27 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
           options: stuOpts,
         ),
         const FormFieldSpec(name: 'title', label: 'Fee description', requiredField: true, placeholder: 'e.g. Term 2 Tuition'),
-        const FormFieldSpec(name: 'amount', label: 'Total fee amount', type: FieldType.number, requiredField: true),
-        const FormFieldSpec(name: 'dueOn', label: 'Due date', type: FieldType.date, requiredField: true),
+        FormFieldSpec(
+          name: 'amount',
+          label: 'Total fee amount',
+          type: FieldType.number,
+          requiredField: true,
+          validator: (v, _) {
+            final n = double.tryParse((v ?? '').toString().trim());
+            if (n == null || n <= 0) return 'Enter an amount greater than zero.';
+            if (n > 10000000) return 'Enter an amount up to 10,000,000.';
+            return null;
+          },
+        ),
+        FormFieldSpec(
+          name: 'dueOn',
+          label: 'Due date',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.todayIso()) < 0)
+              ? 'Due date cannot be in the past.'
+              : null,
+        ),
       ],
       onSubmit: (v) async {
         final res = Map<String, dynamic>.from(await widget.session.call('createInvoices', [
@@ -132,6 +152,7 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
   }
 
   Future<void> _recordPayment(Map<String, dynamic> inv) async {
+    final balance = ((inv['balance'] as num?) ?? 0).toDouble();
     await showFormDialog(
       context,
       title: 'Record payment / installment · ${inv['number']}',
@@ -144,16 +165,30 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
         'method': 'UPI',
         'note': '',
       },
-      fields: const [
+      fields: [
         FormFieldSpec(
           name: 'amount',
           label: 'Amount received (full or partial slip)',
           type: FieldType.number,
           requiredField: true,
           hint: 'Enter partial installment now and record remaining amount on a later date.',
+          validator: (v, _) {
+            final n = double.tryParse((v ?? '').toString().trim());
+            if (n == null || n <= 0) return 'Enter an amount greater than zero.';
+            if (n > balance) return 'Amount cannot exceed the remaining balance (${Formatting.fmtMoney(balance)}).';
+            return null;
+          },
         ),
-        FormFieldSpec(name: 'paidOn', label: 'Payment date', type: FieldType.date, requiredField: true),
         FormFieldSpec(
+          name: 'paidOn',
+          label: 'Payment date',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, _) => (v is String && v.trim().compareTo(Formatting.todayIso()) > 0)
+              ? 'Payment date cannot be in the future.'
+              : null,
+        ),
+        const FormFieldSpec(
           name: 'method',
           label: 'Payment method',
           type: FieldType.select,
@@ -166,7 +201,7 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
             FieldOption(value: 'Cheque', label: 'Cheque'),
           ],
         ),
-        FormFieldSpec(name: 'note', label: 'Installment / slip note', placeholder: 'e.g. 1st installment / Balance cleared'),
+        const FormFieldSpec(name: 'note', label: 'Installment / slip note', maxLength: 200, placeholder: 'e.g. 1st installment / Balance cleared'),
       ],
       onSubmit: (v) async {
         await widget.session.call('recordPayment', [
@@ -219,6 +254,7 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
         if (canPay) FilledButton(onPressed: () => _recordPayment(i), child: const Text('Pay / Slip')),
         if (canVoid)
           TextButton(
+            style: TextButton.styleFrom(foregroundColor: KakshaColors.bad),
             onPressed: () => showConfirmDialog(
               context,
               title: 'Void invoice?',
@@ -321,9 +357,9 @@ class _AdminFeesScreenState extends State<AdminFeesScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
-                    width: 220,
+                    width: 260,
                     child: TextField(
-                      decoration: const InputDecoration(hintText: 'Search student name / adm no…', prefixIcon: Icon(Icons.search, size: 18)),
+                      decoration: const InputDecoration(hintText: 'Search student or adm no…', prefixIcon: Icon(Icons.search, size: 18)),
                       onChanged: (v) => setState(() => _studentSearch = v),
                     ),
                   ),

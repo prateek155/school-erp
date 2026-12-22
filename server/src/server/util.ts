@@ -91,6 +91,27 @@ export const emailRule = (v: unknown, required = false): Rule => {
   if (!s) return required ? 'Enter an email address.' : false;
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? false : 'Enter a valid email address, such as name@example.com.';
 };
+export const phoneRule = (v: unknown, required = false): Rule => {
+  const s = String(v ?? '').trim();
+  if (!s) return required ? 'Enter a valid phone number.' : false;
+  if (!/^[0-9+\-\s().]+$/.test(s)) return 'Phone number can only include digits, spaces, +, -, and parentheses.';
+  const digits = s.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return 'Enter a phone number with 7 to 15 digits.';
+  return false;
+};
+export const classGradeRule = (v: unknown): Rule => {
+  const s = String(v ?? '').trim();
+  if (!s) return 'Enter the class name, such as Grade 6.';
+  if (s.startsWith('-') || !/[A-Za-z0-9]/.test(s)) return 'Enter a valid class or grade name, such as Grade 6 or Class 10.';
+  if (s.length > 40) return 'Keep the class name under 40 characters.';
+  return false;
+};
+export const subjectCodeRule = (v: unknown): Rule => {
+  const s = String(v ?? '').trim().toUpperCase();
+  if (!s) return 'Enter a short subject code, such as MAT.';
+  if (!/^[A-Z0-9_-]{2,10}$/.test(s)) return 'Use 2 to 10 letters, numbers, - or _ (e.g. MAT or SCI_1).';
+  return false;
+};
 export const str = (v: unknown) => String(v ?? '').trim();
 
 const positiveNumber = (value: string | undefined, fallback: number) => {

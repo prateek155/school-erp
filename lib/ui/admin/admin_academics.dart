@@ -67,8 +67,32 @@ class _AdminClassesScreenState extends State<AdminClassesScreen> {
         'classTeacherId': cls?['classTeacherId'] ?? '',
       },
       fields: [
-        const FormFieldSpec(name: 'grade', label: 'Class / Grade', requiredField: true, placeholder: 'e.g. Grade 6'),
-        const FormFieldSpec(name: 'section', label: 'Section', requiredField: true, placeholder: 'e.g. A'),
+        FormFieldSpec(
+          name: 'grade',
+          label: 'Class / Grade',
+          requiredField: true,
+          maxLength: 40,
+          placeholder: 'e.g. Grade 6',
+          validator: (v, _) {
+            final s = (v ?? '').toString().trim();
+            if (s.startsWith('-') || !RegExp(r'[A-Za-z0-9]').hasMatch(s)) {
+              return 'Enter a valid class or grade name (e.g. Grade 6).';
+            }
+            return null;
+          },
+        ),
+        FormFieldSpec(
+          name: 'section',
+          label: 'Section',
+          requiredField: true,
+          maxLength: 8,
+          placeholder: 'e.g. A',
+          validator: (v, _) {
+            final s = (v ?? '').toString().trim();
+            if (s.length > 8) return 'Keep section up to 8 characters.';
+            return null;
+          },
+        ),
         const FormFieldSpec(name: 'room', label: 'Room', placeholder: 'e.g. Room 204'),
         FormFieldSpec(
           name: 'classTeacherId',
@@ -93,9 +117,22 @@ class _AdminClassesScreenState extends State<AdminClassesScreen> {
       context,
       title: 'Add subject',
       initial: const {'name': '', 'code': ''},
-      fields: const [
-        FormFieldSpec(name: 'name', label: 'Subject name', requiredField: true, placeholder: 'e.g. Mathematics'),
-        FormFieldSpec(name: 'code', label: 'Short code', requiredField: true, placeholder: 'e.g. MAT'),
+      fields: [
+        const FormFieldSpec(name: 'name', label: 'Subject name', requiredField: true, maxLength: 60, placeholder: 'e.g. Mathematics'),
+        FormFieldSpec(
+          name: 'code',
+          label: 'Short code',
+          requiredField: true,
+          maxLength: 10,
+          placeholder: 'e.g. MAT',
+          validator: (v, _) {
+            final s = (v ?? '').toString().trim().toUpperCase();
+            if (!RegExp(r'^[A-Z0-9_-]{2,10}$').hasMatch(s)) {
+              return 'Use 2 to 10 letters, digits, - or _ (e.g. MAT).';
+            }
+            return null;
+          },
+        ),
       ],
       onSubmit: (v) async {
         await widget.session.call('saveSubject', [v]);
@@ -167,21 +204,28 @@ class _AdminClassesScreenState extends State<AdminClassesScreen> {
                     children: [
                       TextButton(onPressed: () => setState(() => _selectedClassId = c['id'] as String), child: const Text('Subjects')),
                       TextButton(onPressed: () => _saveClass(c), child: const Text('Edit')),
-                      TextButton(
-                        onPressed: () => showConfirmDialog(
-                          context,
-                          title: 'Delete class?',
-                          message: 'Delete ${c['label']}? Classes with students or attendance history cannot be deleted.',
-                          confirmLabel: 'Delete',
-                          danger: true,
-                          onConfirm: () async {
-                            await widget.session.call('deleteClass', [c['id']]);
-                            appToast.success('Class deleted');
-                            await _load();
-                          },
+                      if (((c['students'] as num?) ?? 0) > 0)
+                        Tooltip(
+                          message: 'Move ${c['students']} enrolled student(s) before deleting this class.',
+                          child: const TextButton(onPressed: null, child: Text('Delete')),
+                        )
+                      else
+                        TextButton(
+                          style: TextButton.styleFrom(foregroundColor: KakshaColors.bad),
+                          onPressed: () => showConfirmDialog(
+                            context,
+                            title: 'Delete class?',
+                            message: 'Delete ${c['label']}? Classes with attendance history cannot be deleted.',
+                            confirmLabel: 'Delete',
+                            danger: true,
+                            onConfirm: () async {
+                              await widget.session.call('deleteClass', [c['id']]);
+                              appToast.success('Class deleted');
+                              await _load();
+                            },
+                          ),
+                          child: const Text('Delete'),
                         ),
-                        child: const Text('Delete', style: TextStyle(color: KakshaColors.bad)),
-                      ),
                     ],
                   ),
                 ),
@@ -528,6 +572,37 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
             title: 'Timetable',
             subtitle: 'Click any cell to assign or clear a period',
             actions: [
+              if (classes.length >= 2 && _classId != null)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final others = [
+                      for (final c in classes)
+                        if (c['id'] != _classId) FieldOption(value: c['id'] as String, label: c['label'] as String),
+                    ];
+                    await showFormDialog(
+                      context,
+                      title: 'Copy timetable from another class',
+                      intro: 'Copies periods where the assigned faculty does not clash with another class.',
+                      submitLabel: 'Copy periods',
+                      initial: {'fromClassId': others.first.value},
+                      fields: [
+                        FormFieldSpec(name: 'fromClassId', label: 'Source class', type: FieldType.select, requiredField: true, options: others),
+                      ],
+                      onSubmit: (v) async {
+                        final res = Map<String, dynamic>.from(
+                          await widget.session.call('copyTimetable', [v['fromClassId'], _classId]) as Map,
+                        );
+                        final skipped = (res['skippedClashes'] as num?)?.toInt() ?? 0;
+                        appToast.success(
+                          'Copied ${res['copied'] ?? 0} periods${skipped > 0 ? ' ($skipped skipped due to teacher clash)' : ''}',
+                        );
+                        await _load(_classId);
+                      },
+                    );
+                  },
+                  icon: const Icon(Icons.copy_all_outlined, size: 16),
+                  label: const Text('Copy from class'),
+                ),
               if (classes.isNotEmpty)
                 CompactSelect(
                   width: 210,
@@ -541,11 +616,20 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
           ),
           if (_tt == null)
             const EmptyState(title: 'No classes yet', subtitle: 'Create a class before configuring its timetable.')
-          else
+          else ...[
+            if (((_tt!['slots'] as List<dynamic>?) ?? []).isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: CalloutBanner(
+                  tone: BadgeTone.info,
+                  message: 'No periods scheduled for this class yet. Click any period cell below (or use Copy from class) to schedule Subject + Faculty — assigned faculty automatically receive attendance access.',
+                ),
+              ),
             PanelCard(
               flush: true,
               child: TimetableGridView(data: _tt!, showField: 'teacherName', onCellTap: _editSlot),
             ),
+          ],
         ],
       ),
     );
@@ -617,8 +701,29 @@ class _AdminExamsScreenState extends State<AdminExamsScreen> {
         const FormFieldSpec(name: 'name', label: 'Exam name', requiredField: true, placeholder: 'e.g. Unit Test 2'),
         FormFieldSpec(name: 'classIds', label: 'Classes included', type: FieldType.multiCheck, requiredField: true, options: classOpts),
         const FormFieldSpec(name: 'start', label: 'Start date', type: FieldType.date, requiredField: true),
-        const FormFieldSpec(name: 'end', label: 'End date', type: FieldType.date, requiredField: true),
-        const FormFieldSpec(name: 'maxMarks', label: 'Max marks per subject', type: FieldType.number, requiredField: true),
+        FormFieldSpec(
+          name: 'end',
+          label: 'End date',
+          type: FieldType.date,
+          requiredField: true,
+          validator: (v, all) {
+            final start = (all['start'] ?? '').toString().trim();
+            final end = (v ?? '').toString().trim();
+            if (start.isNotEmpty && end.compareTo(start) < 0) return 'End date cannot be before start date.';
+            return null;
+          },
+        ),
+        FormFieldSpec(
+          name: 'maxMarks',
+          label: 'Max marks per subject',
+          type: FieldType.number,
+          requiredField: true,
+          validator: (v, _) {
+            final n = double.tryParse((v ?? '').toString().trim());
+            if (n == null || n <= 0 || n > 1000) return 'Enter maximum marks between 1 and 1000.';
+            return null;
+          },
+        ),
       ],
       onSubmit: (v) async {
         await widget.session.call('saveExam', [

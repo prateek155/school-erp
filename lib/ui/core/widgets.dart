@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/csv_download.dart';
 import '../../core/csv_util.dart';
 import '../../core/theme.dart';
 import '../../core/toast.dart';
@@ -568,6 +569,7 @@ class CalloutBanner extends StatelessWidget {
         border: Border(left: BorderSide(color: border, width: 4)),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (title != null && title!.isNotEmpty)
@@ -718,41 +720,73 @@ class ResponsiveTable<T> extends StatelessWidget {
           );
         }
 
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: constraints.maxWidth),
-            child: DataTable(
-              headingRowColor: WidgetStateProperty.all(const Color(0xFFF7F8FA)),
-              dataRowMaxHeight: double.infinity,
-              dataRowMinHeight: 46,
-              horizontalMargin: 14,
-              columnSpacing: 18,
-              columns: [
-                for (final c in cols)
-                  DataColumn(
-                    numeric: c.numeric,
-                    label: Text(c.head, style: const TextStyle(fontWeight: FontWeight.w600, color: KakshaColors.ink2)),
-                  ),
-              ],
-              rows: [
-                for (final r in rows)
-                  DataRow(
-                    cells: [
-                      for (final c in cols)
-                        DataCell(
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: c.cell(r),
-                          ),
+        return _HorizontalScrollTable(
+          minWidth: constraints.maxWidth,
+          child: DataTable(
+            headingRowColor: WidgetStateProperty.all(const Color(0xFFF7F8FA)),
+            dataRowMaxHeight: double.infinity,
+            dataRowMinHeight: 46,
+            horizontalMargin: 14,
+            columnSpacing: 18,
+            columns: [
+              for (final c in cols)
+                DataColumn(
+                  numeric: c.numeric,
+                  label: Text(c.head, style: const TextStyle(fontWeight: FontWeight.w600, color: KakshaColors.ink2)),
+                ),
+            ],
+            rows: [
+              for (final r in rows)
+                DataRow(
+                  cells: [
+                    for (final c in cols)
+                      DataCell(
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: c.cell(r),
                         ),
-                    ],
-                  ),
-              ],
-            ),
+                      ),
+                  ],
+                ),
+            ],
           ),
         );
       },
+    );
+  }
+}
+
+class _HorizontalScrollTable extends StatefulWidget {
+  const _HorizontalScrollTable({required this.minWidth, required this.child});
+  final double minWidth;
+  final Widget child;
+
+  @override
+  State<_HorizontalScrollTable> createState() => _HorizontalScrollTableState();
+}
+
+class _HorizontalScrollTableState extends State<_HorizontalScrollTable> {
+  final ScrollController _ctrl = ScrollController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _ctrl,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+        controller: _ctrl,
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: widget.minWidth),
+          child: widget.child,
+        ),
+      ),
     );
   }
 }
@@ -773,9 +807,11 @@ class FormFieldSpec {
     this.requiredField = false,
     this.hint,
     this.placeholder,
+    this.maxLength,
     this.options = const [],
     this.optionsBuilder,
     this.showIf,
+    this.validator,
   });
 
   final String name;
@@ -784,9 +820,11 @@ class FormFieldSpec {
   final bool requiredField;
   final String? hint;
   final String? placeholder;
+  final int? maxLength;
   final List<FieldOption> options;
   final List<FieldOption> Function(Map<String, dynamic> values)? optionsBuilder;
   final bool Function(Map<String, dynamic> values)? showIf;
+  final String? Function(dynamic value, Map<String, dynamic> allValues)? validator;
 }
 
 Future<bool?> showConfirmDialog(
@@ -884,12 +922,35 @@ Future<void> showFormDialog(
                     : 'Enter ${f.label.toLowerCase()}.';
               } else if (!isEmpty && v is String) {
                 final trimmed = v.trim();
-                if (f.type == FieldType.email && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(trimmed)) {
+                if (f.maxLength != null && trimmed.length > f.maxLength!) {
+                  errs[f.name] = 'Use ${f.maxLength} characters or fewer.';
+                } else if (f.type == FieldType.email && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(trimmed)) {
                   errs[f.name] = 'Enter a valid email address.';
-                } else if (f.type == FieldType.date && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) {
-                  errs[f.name] = 'Use YYYY-MM-DD format.';
+                } else if (f.type == FieldType.phone) {
+                  final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+                  if (!RegExp(r'^[0-9+\-\s().]+$').hasMatch(trimmed) || digits.length < 7 || digits.length > 15) {
+                    errs[f.name] = 'Enter a valid phone number (7 to 15 digits).';
+                  }
+                } else if (f.type == FieldType.date) {
+                  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) {
+                    errs[f.name] = 'Use YYYY-MM-DD format.';
+                  } else {
+                    final parsed = DateTime.tryParse(trimmed);
+                    final roundtrip = parsed == null
+                        ? ''
+                        : '${parsed.year.toString().padLeft(4, '0')}-${parsed.month.toString().padLeft(2, '0')}-${parsed.day.toString().padLeft(2, '0')}';
+                    if (parsed == null || roundtrip != trimmed) {
+                      errs[f.name] = 'Enter a real calendar date.';
+                    }
+                  }
                 } else if (f.type == FieldType.number && double.tryParse(trimmed) == null) {
                   errs[f.name] = 'Enter a valid number.';
+                }
+              }
+              if (!errs.containsKey(f.name) && f.validator != null) {
+                final customErr = f.validator!(v, values);
+                if (customErr != null && customErr.isNotEmpty) {
+                  errs[f.name] = customErr;
                 }
               }
             }
@@ -1132,6 +1193,7 @@ Widget _buildField(
     controller: ctrl,
     obscureText: f.type == FieldType.password,
     maxLines: f.type == FieldType.textarea ? 3 : 1,
+    maxLength: f.maxLength,
     keyboardType: switch (f.type) {
       FieldType.email => TextInputType.emailAddress,
       FieldType.phone => TextInputType.phone,
@@ -1142,10 +1204,12 @@ Widget _buildField(
     decoration: InputDecoration(
       labelText: f.requiredField ? f.label : '${f.label} (optional)',
       hintText: f.placeholder ?? (f.type == FieldType.date ? 'YYYY-MM-DD' : f.type == FieldType.time ? 'HH:MM' : null),
+      counterText: f.maxLength != null ? '' : null,
       helperText: error == null ? f.hint : null,
       errorText: error,
       suffixIcon: f.type == FieldType.date
           ? IconButton(
+              tooltip: 'Pick date',
               icon: const Icon(Icons.calendar_today_outlined, size: 18),
               onPressed: () async {
                 final initialDate = DateTime.tryParse(ctrl.text) ?? DateTime.now();
@@ -1209,7 +1273,7 @@ Future<void> showCsvExportDialog(
       ),
       actions: [
         OutlinedButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
-        FilledButton.icon(
+        OutlinedButton.icon(
           onPressed: rows.isEmpty
               ? null
               : () async {
@@ -1217,7 +1281,22 @@ Future<void> showCsvExportDialog(
                   appToast.success('CSV copied to clipboard ($filename)');
                 },
           icon: const Icon(Icons.copy, size: 16),
-          label: const Text('Copy as CSV'),
+          label: const Text('Copy CSV'),
+        ),
+        FilledButton.icon(
+          onPressed: rows.isEmpty
+              ? null
+              : () async {
+                  final ok = await downloadCsvFile(filename, csv);
+                  if (ok) {
+                    appToast.success('Downloaded $filename');
+                  } else {
+                    await Clipboard.setData(ClipboardData(text: csv));
+                    appToast.info('CSV copied to clipboard ($filename)');
+                  }
+                },
+          icon: const Icon(Icons.download_outlined, size: 16),
+          label: const Text('Download .csv'),
         ),
       ],
     ),

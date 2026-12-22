@@ -442,12 +442,15 @@ describe('sign-in and password recovery', () => {
     expect(newUser.role).toBe('admin');
     expect(newUser.mustChangePassword).toBe(true);
 
-    // The new administrator chooses their own password once, then is locked.
+    // The new administrator chooses their own password and rotates after the 24h cooldown (SEC-02).
     const fresh = await api.signIn(created.loginId, '123456', 'admin');
     expect(await code(api.changePassword(fresh.token, '123456', 'AdminOwnPass1'))).toBe('ok');
-    const locked = await api.changePassword(fresh.token, 'AdminOwnPass1', 'AdminOwnPass2').catch((e) => e);
-    expect(locked.code).toBe('invalid');
-    expect(locked.message).toContain('platform owner');
+    const cooling = await api.changePassword(fresh.token, 'AdminOwnPass1', 'AdminOwnPass2').catch((e) => e);
+    expect(cooling.code).toBe('invalid');
+    expect(cooling.message).toContain('24 hours');
+    // After 24h cooldown expires, the admin can rotate their password directly.
+    newUser.passwordChangedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    expect(await code(api.changePassword(fresh.token, 'AdminOwnPass1', 'AdminOwnPass2'))).toBe('ok');
 
     // The school office and the administrator cannot reset an administrator, but the owner can.
     expect(await code(api.resetUserPassword(adminToken, newUser.id))).toBe('forbidden');
@@ -457,7 +460,7 @@ describe('sign-in and password recovery', () => {
     expect(newUser.mustChangePassword).toBe(true);
     expect(newUser.passwordChangedAt).toBeUndefined();
 
-    // A reset reopens exactly one more self-service change.
+    // A reset clears the cooldown and lets the admin set a new password right away.
     const afterReset = await api.signIn(newUser.loginId, '123456', 'admin');
     expect(await code(api.changePassword(afterReset.token, '123456', 'AdminOwnPass3'))).toBe('ok');
     expect(await code(api.changePassword(afterReset.token, 'AdminOwnPass3', 'AdminOwnPass4'))).toBe('invalid');
@@ -967,5 +970,61 @@ describe('session security', () => {
       guardianPhone: '+91 90002 10003',
       guardianEmail: 'kiran.joshi@greenfield.test',
     }))).toBe('invalid');
+  });
+
+  it('enforces phone, grade, subject code, year overlap, admission reopen, notice edit/expiry, and minimal resolveSignInEmail output', async () => {
+    const adminUser = userOf('GPS', 'admin');
+    const admin = await login(adminUser.id);
+    const resolved = await api.resolveSignInEmail(adminUser.loginId, 'admin') as Record<string, unknown>;
+    expect(resolved.email).toBe(adminUser.email);
+    expect(resolved.name).toBeUndefined();
+    expect(resolved.loginId).toBeUndefined();
+
+    // Invalid phone numbers and absurd future joining dates are rejected.
+    expect(await code(api.saveGuardian(admin, {
+      name: 'Invalid Phone Parent', relation: 'Father', phone: 'abc', email: 'bad.phone@greenfield.test', studentIds: [],
+    }))).toBe('invalid');
+    expect(await code(api.saveTeacher(admin, {
+      name: 'Future Teacher', email: 'future.teacher@greenfield.test', phone: '+91 9876543210', employeeNo: 'T-FUT1',
+      joinedOn: '2099-01-01', status: 'active',
+    }))).toBe('invalid');
+
+    // Negative class grades and invalid subject codes are rejected.
+    expect(await code(api.saveClass(admin, { grade: '-1', section: 'A', room: '101', classTeacherId: '' }))).toBe('invalid');
+    expect(await code(api.saveSubject(admin, { name: 'Robotics', code: 'VERYLONGSUBJECTCODE99' }))).toBe('invalid');
+    expect(await code(api.saveSubject(admin, { name: 'Robotics', code: 'ROB01' }))).toBe('ok');
+
+    // Overlapping academic years are rejected, non-overlapping future years succeed.
+    expect(await code(api.saveYear(admin, { name: 'Overlap', start: '2026-06-01', end: '2027-01-01' }))).toBe('invalid');
+    expect(await code(api.saveYear(admin, { name: '2029–30', start: '2029-04-01', end: '2030-03-31' }))).toBe('ok');
+
+    // Admissions can record a rejection note and be reopened cleanly.
+    const cls = school('GPS').id;
+    const gpsClasses = db().classes.filter((c) => c.schoolId === cls);
+    const adm = await api.createAdmission(admin, {
+      applicantName: 'Riya Verma', dob: '2015-03-10', gender: 'F', classId: gpsClasses[0].id,
+      guardianName: 'Suman Verma', guardianRelation: 'Mother', guardianPhone: '+91 98765 00112', guardianEmail: 'suman.verma@greenfield.test', note: '',
+    });
+    await api.setAdmissionStatus(admin, adm.id, 'rejected', 'Missing transfer certificate');
+    expect(db().admissions.find((a) => a.id === adm.id)?.status).toBe('rejected');
+    await api.setAdmissionStatus(admin, adm.id, 'applied', 'Document submitted');
+    expect(db().admissions.find((a) => a.id === adm.id)?.status).toBe('applied');
+
+    // Notices support editing & optional expiry filtering for students/families while remaining visible to admin.
+    const notice = await api.saveAnnouncement(admin, {
+      title: 'Holiday Notice', body: 'School closed tomorrow.', audience: 'everyone', classId: '', expiresOn: addDays(todayISO(), -2),
+    });
+    const stuToken = await login(userOf('GPS', 'student').id);
+    expect((await api.listAnnouncements(stuToken)).some((n) => n.id === notice.id)).toBe(false);
+    expect((await api.listAnnouncements(admin)).some((n) => n.id === notice.id)).toBe(true);
+    await api.saveAnnouncement(admin, {
+      title: 'Holiday Notice Updated', body: 'Extended break.', audience: 'everyone', classId: '', expiresOn: addDays(todayISO(), 5),
+    }, notice.id);
+    expect((await api.listAnnouncements(stuToken)).some((n) => n.id === notice.id && n.title === 'Holiday Notice Updated')).toBe(true);
+
+    // School audit includes actorName for UI table & audit logging on signIn + exportData.
+    await api.exportData(admin, 'students');
+    const audit = await api.schoolAudit(admin);
+    expect(audit.some((a) => a.action === 'Exported CSV report' && a.actorName === adminUser.name)).toBe(true);
   });
 });
