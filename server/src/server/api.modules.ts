@@ -1,7 +1,7 @@
 /** Attendance, timetable, exams, fees, homework, communication, dashboards, exports, and FCM alerts. */
 import type { Announcement, AttendanceMark, AttendanceRecord, Exam, ID, ModuleKey, Thread } from '../domain/types';
 import { addDays, isValidDate, nowISO, todayISO, weekday } from '../lib/dates';
-import { ANY, ApiError, assertCanMarkAttendance, assertClass, assertStudent, assertTeach, authorize, canTeach, classActiveSubjects, classSubjectTeacherIds, type Ctx, editsTimetable, FAMILY, hasClassTeacherAccess, hasModule, notFound, requireModule, scopeClassIds, STAFF, teacherAllowedSubjectsInClass } from './authz';
+import { ANY, ApiError, assertCanMarkAttendance, assertClass, assertStudent, assertTeach, authorize, canTeach, classActiveSubjects, type Ctx, editsTimetable, FAMILY, hasClassTeacherAccess, hasModule, notFound, requireModule, scopeClassIds, STAFF, teacherAllowedSubjectsInClass } from './authz';
 import { firebaseHooks } from './hooks';
 import { getIndex } from './queryIndex';
 import { check, countMarks, gradeFor, invoiceView, label, log, need, nid, read, run, str } from './util';
@@ -42,39 +42,25 @@ function slotView(ctx: Ctx, s: Ctx['db']['timetable'][number]) {
 function studentAttendanceSummary(ctx: Ctx, studentId: ID) {
   const idx = getIndex(ctx);
   const records = idx.attendanceForStudent(studentId).filter((a) => a.entries[studentId]);
-  const days = records
-    .map((a) => {
-      const sub = subjectOf(ctx, a.subjectId);
-      return {
-        date: a.date,
-        subjectId: a.subjectId,
-        subjectName: sub?.name ?? 'General',
-        subjectCode: sub?.code ?? '',
-        mark: a.entries[studentId],
-        takenBy: a.takenBy,
-      };
-    })
-    .sort((a, b) => b.date.localeCompare(a.date) || a.subjectName.localeCompare(b.subjectName));
-  const totals = { present: 0, absent: 0, late: 0, leave: 0 };
-  const bySubMap = new Map<string, { subjectId: ID; subjectName: string; subjectCode: string; present: number; absent: number; late: number; leave: number; total: number; percent: number | null }>();
-  for (const d of days) {
-    totals[d.mark]++;
-    let agg = bySubMap.get(d.subjectId);
-    if (!agg) {
-      agg = { subjectId: d.subjectId, subjectName: d.subjectName, subjectCode: d.subjectCode, present: 0, absent: 0, late: 0, leave: 0, total: 0, percent: null };
-      bySubMap.set(d.subjectId, agg);
+  // One daily attendance mark per date (prefer class-level records without subjectId, or latest updated).
+  const byDate = new Map<string, AttendanceRecord>();
+  for (const r of records) {
+    const prev = byDate.get(r.date);
+    if (!prev || (!r.subjectId && prev.subjectId) || r.updatedAt > prev.updatedAt) {
+      byDate.set(r.date, r);
     }
-    agg[d.mark]++;
-    agg.total++;
   }
-  const bySubject = [...bySubMap.values()]
-    .map((agg) => ({
-      ...agg,
-      percent: agg.total ? Math.round(((agg.present + agg.late) / agg.total) * 100) : null,
+  const days = [...byDate.values()]
+    .map((a) => ({
+      date: a.date,
+      mark: a.entries[studentId],
+      takenBy: a.takenBy,
     }))
-    .sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const totals = { present: 0, absent: 0, late: 0, leave: 0 };
+  for (const d of days) totals[d.mark]++;
   const percent = days.length ? Math.round(((totals.present + totals.late) / days.length) * 100) : null;
-  return { days, bySubject, totals, percent };
+  return { days, totals, percent };
 }
 
 function examVisible(ctx: Ctx, e: Exam, classIds: Set<ID>) { return e.schoolId === ctx.school.id && e.classIds.some((c) => classIds.has(c)); }
@@ -156,22 +142,19 @@ function homeworkFor(ctx: Ctx, classIds: Set<ID>) {
 }
 
 export const modules = {
-  // ── Subject-wise Attendance ──
-  attendanceRegister: (token: string | null, classId: ID, date: string, subjectId: ID) => read(async () => {
+  // ── Class Teacher Daily Attendance ──
+  attendanceRegister: (token: string | null, classId: ID, date: string) => read(async () => {
     const ctx = await authorize(token, STAFF, 'attendance');
-    if (!str(subjectId)) throw new ApiError('invalid', 'Choose a subject for attendance.');
-    const { cls, sub } = assertCanMarkAttendance(ctx, classId, subjectId);
+    const cls = assertCanMarkAttendance(ctx, classId);
     if (!isValidDate(date)) throw new ApiError('invalid', 'Choose a valid date.');
     const idx = getIndex(ctx);
-    const record = idx.attendanceForClassSubjectDate(classId, sub.id, date) ?? null;
-    const facultyNames = [...classSubjectTeacherIds(ctx, classId, sub.id)].map((tid) => teacherName(ctx, tid));
+    const record = idx.attendanceForClassDay(classId, date) ?? null;
+    const ctName = cls.classTeacherId ? teacherName(ctx, cls.classTeacherId) : 'Unassigned';
     return {
+      classId: cls.id,
       classLabel: label(cls),
-      subjectId: sub.id,
-      subjectName: sub.name,
-      subjectCode: sub.code,
+      classTeacher: ctName,
       isClassTeacher: hasClassTeacherAccess(ctx, classId),
-      assignedFaculty: facultyNames,
       date,
       record,
       workingDay: ctx.school.settings.workingDays.includes(weekday(date)),
@@ -180,38 +163,39 @@ export const modules = {
     };
   }),
 
-  saveAttendance: (token: string | null, classId: ID, date: string, entries: Record<ID, AttendanceMark>, subjectId: ID) => run(async () => {
+  saveAttendance: (token: string | null, classId: ID, date: string, entries: Record<ID, AttendanceMark>) => run(async () => {
     const ctx = await authorize(token, STAFF, 'attendance');
     const { db, user, school } = ctx;
-    if (!str(subjectId)) throw new ApiError('invalid', 'Choose a subject before saving attendance.');
-    const { cls, sub } = assertCanMarkAttendance(ctx, classId, subjectId);
+    const cls = assertCanMarkAttendance(ctx, classId);
     if (!isValidDate(date) || date > todayISO()) throw new ApiError('invalid', 'Attendance cannot be recorded for a future date.');
     const students = enrolled(ctx, classId);
     const missing = students.filter((s) => !MARKS.includes(entries[s.id]));
     if (missing.length) throw new ApiError('invalid', `Mark every student before saving. ${missing.length} still unmarked.`);
     const clean: Record<ID, AttendanceMark> = {};
     students.forEach((s) => { clean[s.id] = entries[s.id]; });
-    const existing = getIndex(ctx).attendanceForClassSubjectDate(classId, sub.id, date);
+    const existing = getIndex(ctx).attendanceForClassDay(classId, date);
     if (existing) {
       existing.entries = { ...existing.entries, ...clean };
+      existing.subjectId = null;
       existing.teacherId = user.teacherId ?? null;
       existing.takenBy = user.name;
       existing.updatedAt = nowISO();
-      log(db, user, 'school', school.id, 'Updated subject attendance', `${label(cls)} · ${sub.name}, ${date}`);
+      log(db, user, 'school', school.id, 'Updated class attendance', `${label(cls)}, ${date}`);
     } else {
       db.attendance.push({
         id: nid(db, 'att'),
         schoolId: school.id,
         classId,
-        subjectId: sub.id,
+        subjectId: null,
         teacherId: user.teacherId ?? null,
         date,
         entries: clean,
         takenBy: user.name,
         updatedAt: nowISO(),
       });
+      log(db, user, 'school', school.id, 'Recorded class attendance', `${label(cls)}, ${date}`);
     }
-    // Notify parents of students marked absent or late on today's subject register.
+    // Notify parents of students marked absent or late on today's class register.
     if (date === todayISO()) {
       for (const s of students) {
         const mark = clean[s.id];
@@ -220,8 +204,8 @@ export const modules = {
           firebaseHooks.push({
             userIds: parentIds,
             title: `Attendance alert: ${s.name}`,
-            body: `${s.name} (${label(cls)} · ${sub.name}) was marked ${mark} today (${date}).`,
-            data: { type: 'attendance', route: '/family/attendance', studentId: s.id, subjectId: sub.id },
+            body: `${s.name} (${label(cls)}) was marked ${mark} today (${date}).`,
+            data: { type: 'attendance', route: '/family/attendance', studentId: s.id },
           });
         }
       }
@@ -234,53 +218,33 @@ export const modules = {
     const { school } = ctx;
     const idx = getIndex(ctx);
     const classes = idx.classes.slice().sort((a, b) => label(a).localeCompare(label(b), undefined, { numeric: true }));
-    const registers: Record<string, unknown>[] = [];
-    const classSummaries = classes.map((c) => {
-      const subs = [...classSubjects(ctx, c.id)];
-      const dayRecords = idx.attendanceForClassDate(c.id, date);
-      const recordBySubject = new Map<ID, AttendanceRecord>();
-      for (const rec of dayRecords) if (rec.subjectId && !recordBySubject.has(rec.subjectId)) recordBySubject.set(rec.subjectId, rec);
-      const seenSubIds = new Set(subs.map((s) => s.id));
-      for (const rec of dayRecords) {
-        if (rec.subjectId && !seenSubIds.has(rec.subjectId)) {
-          const s = subjectOf(ctx, rec.subjectId);
-          if (s) subs.push(s);
-        }
-      }
+    const registers = classes.map((c) => {
+      const r = idx.attendanceForClassDay(c.id, date);
       const strength = enrolled(ctx, c.id).length;
-      for (const s of subs) {
-        const r = recordBySubject.get(s.id);
-        const facultyNames = [...classSubjectTeacherIds(ctx, c.id, s.id)].map((tid) => teacherName(ctx, tid));
-        registers.push({
-          classId: c.id,
-          classLabel: label(c),
-          classTeacher: teacherName(ctx, c.classTeacherId),
-          subjectId: s.id,
-          subjectName: s.name,
-          subjectCode: s.code,
-          facultyNames: facultyNames.join(', ') || '—',
-          strength,
-          taken: !!r,
-          takenBy: r?.takenBy ?? '',
-          updatedAt: r?.updatedAt ?? '',
-          counts: r ? countMarks(r.entries) : null,
-        });
-      }
+      const ctName = c.classTeacherId ? teacherName(ctx, c.classTeacherId) : 'Unassigned';
       return {
         classId: c.id,
-        label: label(c),
-        classTeacher: teacherName(ctx, c.classTeacherId),
+        classLabel: label(c),
+        classTeacherId: c.classTeacherId ?? '',
+        classTeacher: ctName,
         strength,
-        totalSubjects: subs.length,
-        takenSubjects: dayRecords.length,
-        taken: subs.length > 0 ? dayRecords.length >= subs.length : dayRecords.length > 0,
+        taken: !!r,
+        takenBy: r?.takenBy ?? '',
+        updatedAt: r?.updatedAt ?? '',
+        counts: r ? countMarks(r.entries) : null,
       };
     });
     return {
       date,
       workingDay: school.settings.workingDays.includes(weekday(date)),
       registers,
-      classes: classSummaries,
+      classes: registers.map((r) => ({
+        classId: r.classId,
+        label: r.classLabel,
+        classTeacher: r.classTeacher,
+        strength: r.strength,
+        taken: r.taken,
+      })),
     };
   }),
 
@@ -882,21 +846,18 @@ export const modules = {
     const workingDay = school.settings.workingDays.includes(weekday(today));
     const attendanceItems = on('attendance')
       ? classes
-          .flatMap((c) =>
-            teacherAllowedSubjectsInClass(ctx, c.id).map((sub) => {
-              const taken = !!idx.attendanceForClassSubjectDate(c.id, sub.id, today);
-              return {
-                id: `${c.id}:${sub.id}`,
-                classId: c.id,
-                classLabel: label(c),
-                subjectId: sub.id,
-                subjectName: sub.name,
-                label: `${label(c)} · ${sub.name}`,
-                isClassTeacher: hasClassTeacherAccess(ctx, c.id),
-                taken,
-              };
-            }),
-          )
+          .filter((c) => hasClassTeacherAccess(ctx, c.id))
+          .map((c) => {
+            const taken = !!idx.attendanceForClassDay(c.id, today);
+            return {
+              id: c.id,
+              classId: c.id,
+              classLabel: label(c),
+              label: label(c),
+              isClassTeacher: true,
+              taken,
+            };
+          })
       : [];
     const attendanceToDo = on('attendance') ? (workingDay ? attendanceItems.filter((i) => !i.taken) : []) : null;
     const marksToEnter = on('exams') ? idx.exams.filter((e) => e.status === 'marks_entry').flatMap((e) =>
@@ -919,7 +880,7 @@ export const modules = {
       notices: on('communication') ? noticesFor(ctx).slice(0, 3) : null,
       platformNotices: ctx.db.platformBroadcasts.filter((b) => broadcastVisibleTo(b, user)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5),
       saved: [
-        ...(on('attendance') ? idx.attendance.filter((a) => a.takenBy === user.name && mine.has(a.classId)).map((a) => ({ at: a.updatedAt, text: `Attendance saved for ${label(classOf(ctx, a.classId))} · ${subjectName(ctx, a.subjectId)}`, date: a.date })) : []),
+        ...(on('attendance') ? idx.attendance.filter((a) => a.takenBy === user.name && mine.has(a.classId)).map((a) => ({ at: a.updatedAt, text: `Attendance saved for ${label(classOf(ctx, a.classId))}`, date: a.date })) : []),
         ...(on('homework') ? idx.homework.filter((h) => h.teacherId === user.teacherId).map((h) => ({ at: h.createdAt, text: `Homework set for ${label(classOf(ctx, h.classId))}: ${h.title}`, date: '' })) : []),
       ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6),
     };

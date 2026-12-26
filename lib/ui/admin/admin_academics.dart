@@ -306,7 +306,6 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen> {
   String _date = Formatting.todayIso();
   String _classFilter = '';
   String? _openClassId;
-  String? _openSubjectId;
   Map<String, dynamic>? _overview;
   String? _error;
   bool _loading = true;
@@ -370,7 +369,7 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(
-            title: 'Subject-wise attendance',
+            title: 'Class attendance',
             subtitle: Formatting.fmtDate(_date, style: 'long'),
             actions: [
               if (classes.isNotEmpty)
@@ -388,7 +387,7 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen> {
               OutlinedButton.icon(
                 onPressed: _pickDate,
                 icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                label: Text(_date == Formatting.todayIso() ? 'Today ($_date)' : _date),
+                label: Text(_date == Formatting.todayIso() ? 'Today (${Formatting.fmtDate(_date, style: 'short')})' : Formatting.fmtDate(_date)),
               ),
               OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh')),
             ],
@@ -401,18 +400,18 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen> {
             const SizedBox(height: 16),
           ],
           PanelCard(
-            title: 'Class & subject register status (${registers.length})',
+            title: 'Daily class register status (${registers.length})',
             flush: true,
             child: ResponsiveTable<Map<String, dynamic>>(
               rows: registers,
               empty: const EmptyState(
-                title: 'No subject registers configured yet',
-                subtitle: 'Add classes, subjects, and timetable slots (with assigned faculty) to unlock subject-wise attendance.',
+                title: 'No classes configured yet',
+                subtitle: 'Create classes and assign a Class Teacher in Timetable or Classes & subjects to mark daily class attendance.',
               ),
               cols: [
                 TableCol(head: 'Class', lead: true, cell: (r) => Text(r['classLabel'] as String? ?? '')),
-                TableCol(head: 'Subject', cell: (r) => Text('${r['subjectName'] ?? ''} (${r['subjectCode'] ?? ''})')),
-                TableCol(head: 'Faculty', cell: (r) => Text(r['facultyNames'] as String? ?? '—')),
+                TableCol(head: 'Class teacher', cell: (r) => Text(r['classTeacher'] as String? ?? 'Unassigned')),
+                TableCol(head: 'Students', numeric: true, cell: (r) => Text('${r['strength'] ?? 0}')),
                 TableCol(
                   head: 'Status',
                   cell: (r) => StatusBadge(value: r['taken'] == true ? 'taken' : 'waiting', labelOverride: r['taken'] == true ? 'Taken' : 'Waiting'),
@@ -428,23 +427,19 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen> {
                 TableCol(
                   head: '',
                   cell: (r) => OutlinedButton(
-                    onPressed: () => setState(() {
-                      _openClassId = r['classId'] as String;
-                      _openSubjectId = r['subjectId'] as String;
-                    }),
+                    onPressed: () => setState(() => _openClassId = r['classId'] as String),
                     child: Text(r['taken'] == true ? 'Review / edit' : 'Take register'),
                   ),
                 ),
               ],
             ),
           ),
-          if (_openClassId != null && _openSubjectId != null) ...[
+          if (_openClassId != null) ...[
             const SizedBox(height: 16),
             AttendanceRegisterPanel(
-              key: ValueKey('${_openClassId}_${_openSubjectId}_$_date'),
+              key: ValueKey('${_openClassId}_$_date'),
               session: widget.session,
               classId: _openClassId!,
-              subjectId: _openSubjectId!,
               date: _date,
               onSaved: _load,
             ),
@@ -482,7 +477,7 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
       _error = null;
     });
     try {
-      final ref = _ref ?? Map<String, dynamic>.from(await widget.session.call('reference') as Map);
+      final ref = Map<String, dynamic>.from(await widget.session.call('reference') as Map);
       final classes = ((ref['timetableClasses'] as List<dynamic>?) ?? (ref['classes'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
       final cid = nextClassId ?? _classId ?? (classes.isNotEmpty ? classes.first['id'] as String : null);
       Map<String, dynamic>? tt;
@@ -520,7 +515,7 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
     await showFormDialog(
       context,
       title: '${Formatting.dayNames[day]} · Period $period',
-      intro: 'Select Subject + Faculty together. The selected faculty automatically receives subject attendance & timetable access for this class.',
+      intro: 'Assign the subject and teaching faculty for this period. Daily class attendance is controlled by the Class Teacher assigned to the class.',
       initial: {
         'subjectId': current?['subjectId'] ?? '',
         'teacherId': current?['teacherId'] ?? teachers.first['id'],
@@ -541,7 +536,7 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
           type: FieldType.select,
           requiredField: true,
           showIf: (v) => (v['subjectId'] ?? '').toString().isNotEmpty,
-          hint: 'Compulsory: only this faculty (or Class Teacher) can mark this subject’s attendance.',
+          hint: 'Faculty assigned here sees this period in their timetable, homework, and exam marks.',
           options: [
             for (final t in teachers) FieldOption(value: t['id'] as String, label: t['name'] as String),
           ],
@@ -617,12 +612,59 @@ class _AdminTimetableScreenState extends State<AdminTimetableScreen> {
           if (_tt == null)
             const EmptyState(title: 'No classes yet', subtitle: 'Create a class before configuring its timetable.')
           else ...[
+            Builder(
+              builder: (context) {
+                final teachers = ((_ref?['teachers'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+                final currentCls = classes.where((c) => c['id'] == _classId).firstOrNull;
+                final currentCtId = (currentCls?['classTeacherId'] as String?) ?? '';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: PanelCard(
+                    title: 'Class teacher for ${currentCls?['label'] ?? 'selected class'} (Attendance permission)',
+                    child: Wrap(
+                      spacing: 16,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        CompactSelect(
+                          width: 260,
+                          fieldKey: ValueKey('ct_${_classId}_$currentCtId'),
+                          value: teachers.any((t) => t['id'] == currentCtId) ? currentCtId : '',
+                          labelText: 'Class teacher',
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('Unassigned (Office only)')),
+                            for (final t in teachers) DropdownMenuItem(value: t['id'] as String, child: Text(t['name'] as String)),
+                          ],
+                          onChanged: (v) async {
+                            if (v == null || _classId == null) return;
+                            try {
+                              await widget.session.call('setClassTeacher', [_classId, v]);
+                              appToast.success(v.isEmpty ? 'Class teacher unassigned' : 'Class teacher assigned — attendance enabled for that faculty');
+                              await _load(_classId);
+                            } catch (e) {
+                              appToast.error(e.toString());
+                            }
+                          },
+                        ),
+                        const SizedBox(
+                          width: 440,
+                          child: Text(
+                            'Only this appointed Class Teacher (and School Admin) can mark daily attendance for this class.',
+                            style: TextStyle(fontSize: 13, color: KakshaColors.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
             if (((_tt!['slots'] as List<dynamic>?) ?? []).isEmpty)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: CalloutBanner(
                   tone: BadgeTone.info,
-                  message: 'No periods scheduled for this class yet. Click any period cell below (or use Copy from class) to schedule Subject + Faculty — assigned faculty automatically receive attendance access.',
+                  message: 'No periods scheduled for this class yet. Assign the Class Teacher above for attendance, and click any period cell below (or use Copy from class) to build the schedule.',
                 ),
               ),
             PanelCard(

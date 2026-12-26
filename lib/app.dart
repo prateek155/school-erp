@@ -277,7 +277,6 @@ GoRouter _buildRouter(SessionController session) {
           FacultyAttendanceScreen(
             session: session,
             initialClassId: s.uri.queryParameters['classId'],
-            initialSubjectId: s.uri.queryParameters['subjectId'],
           ),
           module: 'attendance',
         ),

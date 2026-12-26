@@ -3,7 +3,7 @@ import { MODULES } from '../domain/modules';
 import { INITIAL_PASSWORD, loginIdFor, loginIdForNumber, PASSWORD_CHANGE_COOLDOWN_HOURS, passwordProblem, portalInfo, portalOfRole, schoolDomain } from '../domain/accounts';
 import type { Admission, CalendarEvent, CalendarKind, Database, FcmTokenRecord, ID, ModuleKey, PlatformBroadcast, Portal, Role, School, SchoolSettings, Student, Subscription, Support, Teacher, User } from '../domain/types';
 import { addDays, isValidDate, nowISO, todayISO, weekday } from '../lib/dates';
-import { ANY, ApiError, assertStudent, authenticate, authorize, authorizePlatform, canResetPasswords, type Ctx, editsCalendar, editsTimetable, hasClassTeacherAccess, hasModule, notFound, STAFF, teacherAllowedSubjectsInClass, visibleCalendars } from './authz';
+import { ANY, ApiError, assertStudent, authenticate, authorize, authorizePlatform, canResetPasswords, type Ctx, editsCalendar, editsTimetable, hasClassTeacherAccess, hasModule, notFound, STAFF, visibleCalendars } from './authz';
 import { getDb } from './db';
 import { firebaseHooks } from './hooks';
 import { hashPassword, verifyPassword } from './passwords';
@@ -826,23 +826,21 @@ export const core = {
       timetableTeaching: idx.teaching.filter((t) => timetableIds.has(t.classId)),
       years: idx.years,
       myTeacherId: user.teacherId ?? null,
-      myAttendanceSubjects: user.role === 'teacher'
-        ? classes.map((c) => ({
-            classId: c.id,
-            classLabel: c.label,
-            isClassTeacher: hasClassTeacherAccess(ctx, c.id),
-            subjects: teacherAllowedSubjectsInClass(ctx, c.id).map((s) => ({ id: s.id, name: s.name, code: s.code })),
-          }))
+      myAttendanceClasses: user.role === 'teacher'
+        ? classes
+            .filter((c) => hasClassTeacherAccess(ctx, c.id))
+            .map((c) => ({
+              classId: c.id,
+              classLabel: c.label,
+              classTeacher: c.classTeacher,
+              students: c.students,
+            }))
         : user.role === 'admin'
           ? classes.map((c) => ({
               classId: c.id,
               classLabel: c.label,
-              isClassTeacher: true,
-              subjects: (() => {
-                const active = idx.classActiveSubjects(c.id);
-                const list = active.length ? active : idx.subjectsSorted();
-                return list.map((s) => ({ id: s.id, name: s.name, code: s.code }));
-              })(),
+              classTeacher: c.classTeacher,
+              students: c.students,
             }))
           : [],
       children: user.role === 'student' || user.role === 'parent'
@@ -874,21 +872,16 @@ export const core = {
     const classes = idx.classes;
     const recs = idx.attendanceForDate(today);
     const totals = recs.reduce((acc, r) => { const c = countMarks(r.entries); acc.present += c.present + c.late; acc.absent += c.absent; acc.leave += c.leave; acc.total += c.total; return acc; }, { present: 0, absent: 0, leave: 0, total: 0 });
-    const expectedRegisters = classes.flatMap((c) =>
-      idx.classActiveSubjects(c.id).map((sub) => {
-        const rec = idx.attendanceForClassSubjectDate(c.id, sub.id, today);
-        const facultyNames = idx.teachersForClassSubject(c.id, sub.id).map((t) => t.name);
-        return {
-          classId: c.id,
-          label: `${label(c)} · ${sub.name}`,
-          classLabel: label(c),
-          subjectId: sub.id,
-          subjectName: sub.name,
-          classTeacher: facultyNames.join(', ') || idx.teacherById(c.classTeacherId)?.name || 'Unassigned',
-          taken: !!rec,
-        };
-      }),
-    );
+    const expectedRegisters = classes.map((c) => {
+      const rec = idx.attendanceForClassDay(c.id, today);
+      return {
+        classId: c.id,
+        label: label(c),
+        classLabel: label(c),
+        classTeacher: idx.teacherById(c.classTeacherId)?.name || 'Unassigned',
+        taken: !!rec,
+      };
+    });
     const takenRegisters = expectedRegisters.filter((r) => r.taken).length;
     const invoices = idx.invoices.map(invoiceView).filter((i) => !i.void);
     const seen = new Set<string>();
@@ -1241,6 +1234,21 @@ export const core = {
     db.classes.push(c);
     log(db, user, 'school', school.id, 'Added class', label(c));
     return c;
+  }),
+
+  setClassTeacher: (token: string | null, classId: ID, teacherId: ID | '') => run(async () => {
+    const ctx = await authorize(token, ['admin']);
+    const { db, user, school } = ctx;
+    const idx = getIndex(ctx);
+    const c = idx.classById(classId);
+    if (!c) throw notFound('Class');
+    const t = teacherId ? idx.teacherById(teacherId) : null;
+    if (teacherId && (!t || t.status !== 'active')) {
+      throw new ApiError('invalid', 'Choose an active faculty member from this school.');
+    }
+    c.classTeacherId = t ? t.id : null;
+    log(db, user, 'school', school.id, 'Assigned class teacher', `${label(c)}: ${t ? t.name : 'unassigned'}`);
+    return { classId: c.id, classLabel: label(c), classTeacherId: c.classTeacherId, classTeacher: t?.name ?? '' };
   }),
 
   deleteClass: (token: string | null, id: ID) => run(async () => {

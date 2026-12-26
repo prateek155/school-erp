@@ -125,16 +125,16 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
           ],
           if (attTodo.isNotEmpty) ...[
             PanelCard(
-              title: 'Subject attendance pending today (${attTodo.length})',
+              title: 'Class attendance pending today (${attTodo.length})',
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (final item in attTodo)
                     FilledButton.tonalIcon(
-                      onPressed: () => context.go('/teacher/attendance?classId=${item['classId']}&subjectId=${item['subjectId']}'),
+                      onPressed: () => context.go('/teacher/attendance?classId=${item['classId']}'),
                       icon: const Icon(Icons.checklist_rtl, size: 16),
-                      label: Text('${item['classLabel']} · ${item['subjectName']}'),
+                      label: Text('${item['classLabel']}'),
                     ),
                 ],
               ),
@@ -184,14 +184,6 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                   ),
                   TableCol(head: 'Class', lead: true, cell: (s) => Text(s['classLabel'] as String? ?? '')),
                   TableCol(head: 'Subject', cell: (s) => Text(s['subjectName'] as String? ?? '')),
-                  if (widget.session.hasModule('attendance'))
-                    TableCol(
-                      head: '',
-                      cell: (s) => OutlinedButton(
-                        onPressed: () => context.go('/teacher/attendance?classId=${s['classId']}&subjectId=${s['subjectId']}'),
-                        child: const Text('Attendance'),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -471,7 +463,7 @@ class _FacultyClassDetailScreenState extends State<FacultyClassDetailScreen> {
             backLabel: 'Classes',
             onBack: () => context.go('/teacher/classes'),
             actions: [
-              if (widget.session.hasModule('attendance'))
+              if (widget.session.hasModule('attendance') && data['isClassTeacher'] == true)
                 FilledButton(
                   onPressed: () => context.go('/teacher/attendance?classId=${widget.classId}'),
                   child: const Text('Take attendance'),
@@ -511,10 +503,9 @@ class _FacultyClassDetailScreenState extends State<FacultyClassDetailScreen> {
 }
 
 class FacultyAttendanceScreen extends StatefulWidget {
-  const FacultyAttendanceScreen({super.key, required this.session, this.initialClassId, this.initialSubjectId});
+  const FacultyAttendanceScreen({super.key, required this.session, this.initialClassId});
   final SessionController session;
   final String? initialClassId;
-  final String? initialSubjectId;
 
   @override
   State<FacultyAttendanceScreen> createState() => _FacultyAttendanceScreenState();
@@ -522,9 +513,7 @@ class FacultyAttendanceScreen extends StatefulWidget {
 
 class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
   List<Map<String, dynamic>> _classes = [];
-  List<Map<String, dynamic>> _classSubjects = [];
   String? _classId;
-  String? _subjectId;
   String _date = Formatting.todayIso();
   String? _error;
   bool _loading = true;
@@ -535,18 +524,6 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
     _load();
   }
 
-  List<Map<String, dynamic>> _subjectsFor(String? classId) {
-    if (classId == null) return const [];
-    final entry = _classSubjects.where((x) => x['classId'] == classId).firstOrNull;
-    return ((entry?['subjects'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-  }
-
-  bool _isClassTeacherFor(String? classId) {
-    if (classId == null) return false;
-    final entry = _classSubjects.where((x) => x['classId'] == classId).firstOrNull;
-    return entry?['isClassTeacher'] == true;
-  }
-
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -554,28 +531,17 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
     });
     try {
       final ref = Map<String, dynamic>.from(await widget.session.call('reference') as Map);
-      final classes = ((ref['classes'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-      final classSubjects = ((ref['myAttendanceSubjects'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+      final classes = ((ref['myAttendanceClasses'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
       final initClass = widget.initialClassId;
-      final selectedClass = (initClass != null && classes.any((c) => c['id'] == initClass))
+      final selectedClass = (initClass != null && classes.any((c) => c['classId'] == initClass))
           ? initClass
-          : (_classId != null && classes.any((c) => c['id'] == _classId))
+          : (_classId != null && classes.any((c) => c['classId'] == _classId))
               ? _classId
-              : (classes.isNotEmpty ? classes.first['id'] as String : null);
-      final subsEntry = selectedClass == null ? null : classSubjects.where((x) => x['classId'] == selectedClass).firstOrNull;
-      final subs = ((subsEntry?['subjects'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-      final initSub = widget.initialSubjectId;
-      final selectedSub = (initSub != null && subs.any((s) => s['id'] == initSub))
-          ? initSub
-          : (_subjectId != null && subs.any((s) => s['id'] == _subjectId))
-              ? _subjectId
-              : (subs.isNotEmpty ? subs.first['id'] as String : null);
+              : (classes.isNotEmpty ? classes.first['classId'] as String : null);
       if (mounted) {
         setState(() {
           _classes = classes;
-          _classSubjects = classSubjects;
           _classId = selectedClass;
-          _subjectId = selectedSub;
           _loading = false;
         });
       }
@@ -587,14 +553,6 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
         });
       }
     }
-  }
-
-  void _selectClass(String? classId) {
-    final subs = _subjectsFor(classId);
-    setState(() {
-      _classId = classId;
-      _subjectId = subs.isNotEmpty ? subs.first['id'] as String : null;
-    });
   }
 
   Future<void> _pickDate() async {
@@ -610,10 +568,6 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final subjects = _subjectsFor(_classId);
-    final isClassTeacher = _isClassTeacherFor(_classId);
-    final activeSubject = subjects.where((s) => s['id'] == _subjectId).firstOrNull;
-
     return AsyncPanel<List<Map<String, dynamic>>>(
       loading: _loading,
       error: _error,
@@ -623,13 +577,13 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(
-            title: 'Take subject attendance',
-            subtitle: 'Select class → subject → mark student attendance (${Formatting.fmtDate(_date, style: 'long')})',
+            title: 'Take class attendance',
+            subtitle: 'Mark daily student attendance for classes where you are Class Teacher (${Formatting.fmtDate(_date, style: 'long')})',
             actions: [
               OutlinedButton.icon(
                 onPressed: _pickDate,
                 icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                label: Text(_date == Formatting.todayIso() ? 'Today ($_date)' : _date),
+                label: Text(_date == Formatting.todayIso() ? 'Today (${Formatting.fmtDate(_date, style: 'short')})' : Formatting.fmtDate(_date)),
               ),
               OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh')),
             ],
@@ -637,75 +591,37 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
           if (_classes.isEmpty)
             const PanelCard(
               child: EmptyState(
-                title: 'No classes assigned to you yet',
-                subtitle: 'Once your School Admin schedules you in the Timetable or sets you as Class Teacher, your classes and subjects will appear here.',
+                title: 'No class assigned for attendance',
+                subtitle: 'Only the appointed Class Teacher can mark attendance for a class. Ask your School Admin to assign you as Class Teacher when setting up the class timetable.',
               ),
             )
           else ...[
             PanelCard(
-              title: isClassTeacher ? 'Choose class & subject (Class Teacher — all subjects enabled)' : 'Choose class & your assigned subject',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              title: 'Select your assigned class',
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      CompactSelect(
-                        width: 210,
-                        value: _classId,
-                        labelText: '1. Class',
-                        items: [for (final c in _classes) DropdownMenuItem(value: c['id'] as String, child: Text(c['label'] as String))],
-                        onChanged: _selectClass,
-                      ),
-                      if (subjects.isNotEmpty)
-                        CompactSelect(
-                          width: 240,
-                          fieldKey: ValueKey('sub_${_classId}_$_subjectId'),
-                          value: _subjectId,
-                          labelText: '2. Subject',
-                          items: [
-                            for (final s in subjects)
-                              DropdownMenuItem(value: s['id'] as String, child: Text('${s['name']} (${s['code']})')),
-                          ],
-                          onChanged: (v) => setState(() => _subjectId = v),
-                        ),
+                  CompactSelect(
+                    width: 240,
+                    value: _classId,
+                    labelText: 'Class',
+                    items: [
+                      for (final c in _classes)
+                        DropdownMenuItem(value: c['classId'] as String, child: Text('${c['classLabel']} (${c['students'] ?? 0} students)')),
                     ],
+                    onChanged: (v) => setState(() => _classId = v),
                   ),
-                  if (subjects.length > 1) ...[
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final s in subjects)
-                          ChoiceChip(
-                            label: Text('${s['name']} (${s['code']})'),
-                            selected: s['id'] == _subjectId,
-                            onSelected: (_) => setState(() => _subjectId = s['id'] as String),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),
             const SizedBox(height: 16),
-            if (_classId == null || _subjectId == null)
-              const PanelCard(
-                child: EmptyState(
-                  title: 'No subjects assigned for attendance in this class',
-                  subtitle: 'Ask your School Admin to assign your faculty to a subject in Timetable or Classes & Subjects.',
-                ),
-              )
-            else
+            if (_classId != null)
               AttendanceRegisterPanel(
-                key: ValueKey('${_classId}_${_subjectId}_$_date'),
+                key: ValueKey('${_classId}_$_date'),
                 session: widget.session,
                 classId: _classId!,
-                subjectId: _subjectId!,
-                subjectLabel: activeSubject?['name'] as String?,
                 date: _date,
               ),
           ],

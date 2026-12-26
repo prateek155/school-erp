@@ -143,10 +143,7 @@ describe('request-scoped and global indexes (H3)', () => {
     const login = await api.signIn(admin.loginId, testPasswordFor('admin'), 'admin');
     const gpsClasses = db.classes.filter((c) => c.schoolId === gps.id);
     const gpsStudents = db.students.filter((s) => s.schoolId === gps.id && s.status === 'enrolled');
-    const expectedRegisters = gpsClasses.reduce((sum, c) => {
-      const subjectIds = new Set(db.teaching.filter((t) => t.schoolId === gps.id && t.classId === c.id).map((t) => t.subjectId));
-      return sum + subjectIds.size;
-    }, 0);
+    const expectedRegisters = gpsClasses.length;
 
     const dashboard = await api.adminDashboard(login.token);
     expect(dashboard.students).toBe(gpsStudents.length);

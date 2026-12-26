@@ -30,15 +30,15 @@ class FamilyHomeScreen extends StatelessWidget {
       eyebrow: 'STUDENT & PARENT APP · WEB & ANDROID',
       headline: 'Attendance, timetable, fee slips & report cards in one place.',
       subheadline:
-          'Built for daily school clarity on both desktop web and mobile Android. Track subject-wise attendance, view split fee receipts, check homework due dates, and stay alerted in real time.',
+          'Built for daily school clarity on both desktop web and mobile Android. Track daily class attendance, view split fee receipts, check homework due dates, and stay alerted in real time.',
       signInCta: session.isSignedIn ? 'Open My Portal' : 'Student / Parent Sign in',
       secondaryCta: 'How your data is protected',
       previewHeader: 'LIVE FAMILY DESK PREVIEW',
       previewRows: const [
         _PreviewHighlight(
           icon: Icons.fact_check_outlined,
-          title: 'Subject-Wise Attendance · 94%',
-          subtitle: 'Mathematics, Science & English registers updated directly by subject faculty.',
+          title: 'Daily Class Attendance · 94%',
+          subtitle: 'Marked daily by your appointed Class Teacher with instant absent/late parent alerts.',
           tag: 'Live',
         ),
         _PreviewHighlight(
@@ -63,7 +63,7 @@ class FamilyHomeScreen extends StatelessWidget {
           badge: 'Admission ID / Email Login',
           points: [
             'Sign in using your school Admission ID or added real email.',
-            'Check subject-wise attendance percentage & date history.',
+            'Check daily class attendance percentage & date history.',
             'View daily timetable, homework deadlines & published results.',
             'Add or update your real recovery email anytime from your portal.',
           ],
@@ -85,8 +85,8 @@ class FamilyHomeScreen extends StatelessWidget {
       features: const [
         _FeatureSpec(
           icon: Icons.fact_check_outlined,
-          title: 'Subject-Wise Attendance',
-          body: 'Overall and per-subject attendance percentages plus same-day absent or late notifications.',
+          title: 'Daily Class Attendance',
+          body: 'Overall attendance percentage plus same-day absent or late notifications from your Class Teacher.',
         ),
         _FeatureSpec(
           icon: Icons.calendar_view_week_outlined,
@@ -162,17 +162,17 @@ class FacultyHomeScreen extends StatelessWidget {
       ),
       accentColor: const Color(0xFF6D28D9),
       eyebrow: 'FACULTY WORKSPACE · WEB & ANDROID',
-      headline: 'Mark subject attendance, grades & homework in seconds.',
+      headline: 'Mark class attendance, grades & homework in seconds.',
       subheadline:
-          'One focused classroom desk for teachers across desktop browsers and Android phones. View today’s scheduled periods, mark subject-specific attendance, enter exam marks, and reply to parents.',
+          'One focused classroom desk for teachers across desktop browsers and Android phones. Class Teachers mark daily class attendance cleanly while faculty manage scheduled periods, marks, and homework.',
       signInCta: session.isSignedIn ? 'Open Faculty Desk' : 'Faculty Sign in',
       secondaryCta: 'Privacy & Access Policy',
       previewHeader: 'FACULTY DAILY WORKFLOW PREVIEW',
       previewRows: const [
         _PreviewHighlight(
           icon: Icons.checklist_rtl_rounded,
-          title: '1. Class → 2. Assigned Subject Attendance',
-          subtitle: 'Pick your class and see only your timetable-assigned subjects (or all subjects if Class Teacher).',
+          title: 'Class Teacher Daily Attendance',
+          subtitle: 'Classes where you are appointed Class Teacher appear directly for daily roll-call.',
           tag: 'Simple',
         ),
         _PreviewHighlight(
@@ -196,18 +196,18 @@ class FacultyHomeScreen extends StatelessWidget {
           title: 'Subject Faculty',
           badge: 'Timetable-Linked Access',
           points: [
-            'Automatically see all classes and subjects scheduled to you in the Timetable.',
-            'Mark and update attendance strictly for your assigned subjects.',
-            'Set class homework with due dates and enter subject exam marks.',
-            'Notify absent/late students’ parents automatically via FCM push.',
+            'Automatically see all classes and periods scheduled to you in the Timetable.',
+            'Manage class homework with due dates and enter subject exam marks.',
+            'View class rosters and parent details for every class you teach.',
+            'Reply to school notices and stay synced with staff attendance.',
           ],
         ),
         _RoleHighlightSpec(
           icon: Icons.verified_outlined,
           title: 'Class Teachers & Editors',
-          badge: 'Class-Wide Control',
+          badge: 'Class Attendance Control',
           points: [
-            'View and update attendance across all subjects of your assigned class.',
+            'Appointed Class Teachers mark and update daily attendance for their class.',
             'Receive private class-teacher parent messages (`class_teacher` threads).',
             'When appointed Timetable Editor, manage period slots across the school.',
             'Help teachers & students reset forgotten passwords when authorized.',
@@ -219,8 +219,8 @@ class FacultyHomeScreen extends StatelessWidget {
       features: const [
         _FeatureSpec(
           icon: Icons.fact_check_outlined,
-          title: 'Subject Attendance Queue',
-          body: 'Pending subject registers appear right on Today with 1-tap Present / Absent / Late / Leave controls.',
+          title: 'Class Attendance Queue',
+          body: 'Class Teachers see pending daily registers right on Today with 1-tap Present / Absent / Late / Leave.',
         ),
         _FeatureSpec(
           icon: Icons.fingerprint_outlined,
@@ -251,18 +251,18 @@ class FacultyHomeScreen extends StatelessWidget {
       stepsTitle: 'Daily classroom workflow',
       steps: const [
         _StepSpec(number: '1', title: 'Sign in with Employee ID or Email', body: 'Use your institutional teacher login (`EMP@school` or email) issued by your School Admin.'),
-        _StepSpec(number: '2', title: 'Open Today’s Checklist', body: 'See your scheduled periods, pending subject attendance registers, and open marks sheets immediately.'),
+        _StepSpec(number: '2', title: 'Open Today’s Checklist', body: 'See your scheduled periods, Class Teacher attendance queue, and open marks sheets immediately.'),
         _StepSpec(number: '3', title: 'Save & Notify Automatically', body: 'Recorded attendance and homework automatically sync to student & paired parent portals.'),
       ],
       faqsTitle: 'Faculty access FAQ',
       faqs: const [
         _FaqSpec(
-          q: 'What happens to attendance data if my subject faculty changes?',
-          a: 'All previously saved subject attendance stays intact in the school ledger and transfers immediately to the newly assigned teacher’s portal.',
+          q: 'What happens to attendance data if the Class Teacher changes?',
+          a: 'All previously saved class attendance stays intact in the school ledger and transfers immediately to the newly appointed Class Teacher.',
         ),
         _FaqSpec(
-          q: 'Can I update attendance for another teacher’s subject?',
-          a: 'Only the faculty assigned to that subject in the class, the appointed Class Teacher of that class, or the School Admin can update that register.',
+          q: 'Who can mark daily attendance for a class?',
+          a: 'Only the Class Teacher assigned to that class (or the School Admin) can mark and edit its daily attendance register.',
         ),
         _FaqSpec(
           q: 'How do I reset my forgotten password?',

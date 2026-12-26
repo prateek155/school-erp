@@ -201,24 +201,20 @@ export function canTeach(ctx: Ctx, classId: ID, subjectId: ID) {
   return idx.classSubjectTeacherIds(classId, subjectId).has(user.teacherId ?? '');
 }
 
-export function canMarkSubjectAttendance(ctx: Ctx, classId: ID, subjectId: ID): boolean {
+export function canMarkClassAttendance(ctx: Ctx, classId: ID): boolean {
   const { user } = ctx;
   const idx = getIndex(ctx);
   if (!idx.classById(classId)) return false;
-  if (!idx.subjectById(subjectId)) return false;
-  if (hasClassTeacherAccess(ctx, classId)) return true;
-  if (user.role !== 'teacher' || !user.teacherId) return false;
-  return idx.classSubjectTeacherIds(classId, subjectId).has(user.teacherId);
+  if (user.role === 'admin') return true;
+  return hasClassTeacherAccess(ctx, classId);
 }
 
-export function assertCanMarkAttendance(ctx: Ctx, classId: ID, subjectId: ID) {
+export function assertCanMarkAttendance(ctx: Ctx, classId: ID) {
   const cls = assertClass(ctx, classId);
-  const sub = getIndex(ctx).subjectById(subjectId);
-  if (!sub) throw notFound('Subject');
-  if (!canMarkSubjectAttendance(ctx, classId, subjectId)) {
-    throw forbidden('You are not assigned to take attendance for this subject in this class.');
+  if (!canMarkClassAttendance(ctx, classId)) {
+    throw forbidden('Only the appointed Class Teacher or School Admin can mark attendance for this class.');
   }
-  return { cls, sub };
+  return cls;
 }
 
 export function assertTeach(ctx: Ctx, classId: ID, subjectId: ID) {

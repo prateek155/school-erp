@@ -657,7 +657,6 @@ class FamilyAttendanceScreen extends StatefulWidget {
 
 class _FamilyAttendanceScreenState extends State<FamilyAttendanceScreen> {
   Map<String, dynamic>? _data;
-  String _subjectFilter = '';
   String? _error;
   bool _loading = true;
 
@@ -671,7 +670,6 @@ class _FamilyAttendanceScreenState extends State<FamilyAttendanceScreen> {
   void didUpdateWidget(covariant FamilyAttendanceScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.studentId != widget.studentId) {
-      _subjectFilter = '';
       _load();
     }
   }
@@ -703,8 +701,6 @@ class _FamilyAttendanceScreenState extends State<FamilyAttendanceScreen> {
   Widget build(BuildContext context) {
     final totals = (_data?['totals'] as Map<String, dynamic>?) ?? {};
     final days = ((_data?['days'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-    final bySubject = ((_data?['bySubject'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-    final filteredDays = _subjectFilter.isEmpty ? days : days.where((d) => d['subjectId'] == _subjectFilter).toList();
 
     return AsyncPanel<Map<String, dynamic>>(
       loading: _loading,
@@ -716,7 +712,7 @@ class _FamilyAttendanceScreenState extends State<FamilyAttendanceScreen> {
         children: [
           PageHeader(
             title: 'Attendance record',
-            subtitle: 'Overall across subjects: ${data['percent'] != null ? '${data['percent']}%' : 'No sessions recorded yet'}',
+            subtitle: 'Overall class attendance: ${data['percent'] != null ? '${data['percent']}%' : 'No sessions recorded yet'}',
           ),
           FactGrid(
             items: [
@@ -726,48 +722,16 @@ class _FamilyAttendanceScreenState extends State<FamilyAttendanceScreen> {
               FactItem(label: 'On leave', value: '${totals['leave'] ?? 0}'),
             ],
           ),
-          if (bySubject.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            PanelCard(
-              title: 'Subject-wise summary',
-              flush: true,
-              child: ResponsiveTable<Map<String, dynamic>>(
-                rows: bySubject,
-                empty: const EmptyState(title: 'No subject records'),
-                cols: [
-                  TableCol(head: 'Subject', lead: true, cell: (s) => Text('${s['subjectName'] ?? ''}')),
-                  TableCol(head: 'Present', numeric: true, cell: (s) => Text('${s['present'] ?? 0}')),
-                  TableCol(head: 'Late', numeric: true, cell: (s) => Text('${s['late'] ?? 0}')),
-                  TableCol(head: 'Absent', numeric: true, cell: (s) => Text('${s['absent'] ?? 0}')),
-                  TableCol(head: 'Attendance %', numeric: true, cell: (s) => Text(s['percent'] != null ? '${s['percent']}%' : '—')),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 16),
           PanelCard(
-            title: 'Date & subject history',
-            actions: [
-              if (bySubject.length > 1)
-                CompactSelect(
-                  width: 200,
-                  value: _subjectFilter,
-                  labelText: 'Subject',
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('All subjects')),
-                    for (final s in bySubject)
-                      DropdownMenuItem(value: s['subjectId'] as String, child: Text(s['subjectName'] as String)),
-                  ],
-                  onChanged: (v) => setState(() => _subjectFilter = v ?? ''),
-                ),
-            ],
+            title: 'Daily attendance history',
             flush: true,
             child: ResponsiveTable<Map<String, dynamic>>(
-              rows: filteredDays,
+              rows: days,
               empty: const EmptyState(title: 'No attendance marked yet'),
               cols: [
                 TableCol(head: 'Date', lead: true, cell: (d) => Text(Formatting.fmtDate(d['date'] as String?, style: 'long'))),
-                TableCol(head: 'Subject', cell: (d) => Text(d['subjectName'] as String? ?? 'General')),
+                TableCol(head: 'Marked by', cell: (d) => Text((d['takenBy'] as String?)?.isNotEmpty == true ? d['takenBy'] as String : 'Class teacher')),
                 TableCol(head: 'Mark', cell: (d) => StatusBadge(value: d['mark'] as String? ?? '')),
               ],
             ),

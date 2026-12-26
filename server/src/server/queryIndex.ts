@@ -304,6 +304,12 @@ export class QueryIndex {
   attendanceForClassDate(classId: ID, date: string): AttendanceRecord[] {
     return this.get('attendanceByClassDate', () => groupBy(this.attendance, (a) => `${a.classId}|${a.date}`)).get(`${classId}|${date}`) ?? [];
   }
+  /** Daily class register for (classId, date), preferring class-level records over legacy subject rows. */
+  attendanceForClassDay(classId: ID, date: string): AttendanceRecord | undefined {
+    const dayRecords = this.attendanceForClassDate(classId, date);
+    if (!dayRecords.length) return undefined;
+    return dayRecords.find((r) => !r.subjectId) ?? dayRecords[dayRecords.length - 1];
+  }
   attendanceForClassSubjectDate(classId: ID, subjectId: ID, date: string): AttendanceRecord | undefined {
     return this.get('attendanceByClassSubjectDate', () => {
       const map = new Map<string, AttendanceRecord>();

@@ -52,7 +52,7 @@ void main() {
     // Faculty starts on complete Faculty Homepage (desktop & mobile size)
     await pumpPortal(PortalFlavor.faculty);
     expect(find.text('FACULTY WORKSPACE · WEB & ANDROID'), findsOneWidget);
-    expect(find.text('Subject Attendance Queue'), findsOneWidget);
+    expect(find.text('Class Attendance Queue'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('Faculty Sign in').first);

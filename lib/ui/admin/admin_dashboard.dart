@@ -87,7 +87,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           const _OfficeShortcut(icon: Icons.family_restroom_outlined, label: 'Pair Parents', route: '/admin/guardians', tone: Color(0xFF0369A1)),
           const _OfficeShortcut(icon: Icons.person_outline, label: 'Faculty', route: '/admin/teachers', tone: Color(0xFF6D28D9)),
           if (widget.session.hasModule('attendance'))
-            const _OfficeShortcut(icon: Icons.fact_check_outlined, label: 'Subject Att.', route: '/admin/attendance', tone: Color(0xFF047857)),
+            const _OfficeShortcut(icon: Icons.fact_check_outlined, label: 'Attendance', route: '/admin/attendance', tone: Color(0xFF047857)),
           if (widget.session.hasModule('fees'))
             const _OfficeShortcut(icon: Icons.payments_outlined, label: 'Student Fees', route: '/admin/fees', tone: Color(0xFFB45309)),
           if (widget.session.hasModule('timetable'))
@@ -316,7 +316,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   final totalRegs = (att['classes'] as num?)?.toInt() ?? 0;
                   final progress = totalRegs > 0 ? (taken / totalRegs).clamp(0.0, 1.0) : 0.0;
                   attPanel = PanelCard(
-                    title: 'Today’s subject attendance',
+                    title: 'Today’s class attendance',
                     actions: [
                       OutlinedButton(
                         onPressed: () => context.go('/admin/attendance'),
@@ -335,7 +335,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('$taken of $totalRegs subject registers marked', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              Text('$taken of $totalRegs classes marked', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
                               Text('${(progress * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F766E))),
                             ],
                           ),
@@ -360,7 +360,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ),
                           if (attWaiting.isNotEmpty) ...[
                             const SizedBox(height: 12),
-                            Text('Pending registers (${attWaiting.length})', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                            Text('Pending classes (${attWaiting.length})', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 8,

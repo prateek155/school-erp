@@ -31,10 +31,9 @@ describe('tenant separation', () => {
     expect(students.length).toBeGreaterThan(0);
     expect(students.every((s) => s.schoolId === school('GPS').id)).toBe(true);
     const other = db().students.find((s) => s.schoolId === school('RVA').id)!;
-    const rvaSub = db().subjects.find((s) => s.schoolId === school('RVA').id)!;
     expect(await code(api.getStudent(t, other.id))).toBe('not_found');
     expect(await code(api.updateStudent(t, other.id, { ...other, guardianName: '' }))).toBe('not_found');
-    expect(await code(api.attendanceRegister(t, other.classId, todayISO(), rvaSub.id))).toBe('not_found');
+    expect(await code(api.attendanceRegister(t, other.classId, todayISO()))).toBe('not_found');
   });
 
   it('school users cannot use platform controls, and platform staff cannot open school data', async () => {
@@ -65,10 +64,9 @@ describe('role scope', () => {
     const ref = await api.reference(t);
     const mine = new Set(ref.classes.map((c) => c.id));
     const outside = db().classes.find((c) => c.schoolId === S.id && !mine.has(c.id))!;
-    const gpsSub = db().subjects.find((s) => s.schoolId === S.id)!;
     expect(outside).toBeTruthy();
     expect(await code(api.classRoster(t, outside.id))).toBe('forbidden');
-    expect(await code(api.saveAttendance(t, outside.id, todayISO(), {}, gpsSub.id))).toBe('forbidden');
+    expect(await code(api.saveAttendance(t, outside.id, todayISO(), {}))).toBe('forbidden');
     const stu = db().students.find((s) => s.classId === outside.id)!;
     expect(await code(api.getStudent(t, stu.id))).toBe('forbidden');
     expect(await code(api.createStudent(t, { name: 'X', dob: '2015-01-01', gender: 'X', classId: outside.id, address: '' }))).toBe('forbidden');
@@ -725,12 +723,11 @@ describe('session security', () => {
     expect(await code(api.voidInvoice(pToken, inv.id))).toBe('forbidden');
   });
 
-  it('enforces compulsory timetable faculty, subject-wise attendance, faculty transfer preservation, and class teacher override', async () => {
+  it('enforces class-teacher-only daily attendance and transfers preserved history when class teacher changes', async () => {
     const S = school('GPS');
     const admin = await login(userOf('GPS', 'admin').id);
     const cls1 = db().classes.filter((c) => c.schoolId === S.id)[1]!; // Grade 7 A (classTeacherId = teachers[2], NOT teachers[0])
     const sub = db().subjects.find((s) => s.schoolId === S.id)!;
-    const otherSub = db().subjects.find((s) => s.schoolId === S.id && s.id !== sub.id)!;
     const teachers = db().teachers.filter((t) => t.schoolId === S.id && t.status === 'active');
     const facultyA = teachers[0]!;
     const facultyB = teachers[1]!;
@@ -747,36 +744,38 @@ describe('session security', () => {
     const period = S.settings.periods[0]!.n;
     expect(await code(api.setTimetableSlot(admin, { classId: cls1.id, day, period, subjectId: sub.id, teacherId: '' }))).toBe('invalid');
 
-    // Assign facultyA to (cls1, sub) via timetable
+    // Assign facultyA as subject teacher on timetable — must NOT grant daily class attendance access!
     await api.setTimetableSlot(admin, { classId: cls1.id, day, period, subjectId: sub.id, teacherId: facultyA.id });
-
-    // Remove any pre-existing teaching entry for facultyB on (cls1, sub) via setTeaching check
-    await api.setTeaching(admin, cls1.id, sub.id, facultyA.id);
-
     const students = db().students.filter((s) => s.classId === cls1.id && s.status === 'enrolled');
     const entries = Object.fromEntries(students.map((s, idx) => [s.id, idx === 0 ? 'absent' : 'present'])) as Record<string, 'present' | 'absent'>;
 
-    // FacultyA can mark sub in cls1; FacultyB (not assigned to sub) cannot!
-    expect(await code(api.attendanceRegister(fAToken, cls1.id, todayISO(), sub.id))).toBe('ok');
-    expect(await code(api.attendanceRegister(fBToken, cls1.id, todayISO(), sub.id))).toBe('forbidden');
-    await api.saveAttendance(fAToken, cls1.id, todayISO(), entries, sub.id);
+    // Subject teacher facultyA cannot open or save attendance register for cls1
+    expect(await code(api.attendanceRegister(fAToken, cls1.id, todayISO()))).toBe('forbidden');
+    expect(await code(api.saveAttendance(fAToken, cls1.id, todayISO(), entries))).toBe('forbidden');
 
-    // Class teacher CAN read & update attendance for any subject of their class (including sub taught by facultyA)
-    expect(await code(api.attendanceRegister(ctToken, cls1.id, todayISO(), sub.id))).toBe('ok');
-    expect(await code(api.attendanceRegister(ctToken, cls1.id, todayISO(), otherSub.id))).toBe('ok');
+    // Class teacher CAN open & save daily class attendance for cls1
+    expect(await code(api.attendanceRegister(ctToken, cls1.id, todayISO()))).toBe('ok');
+    await api.saveAttendance(ctToken, cls1.id, todayISO(), entries);
     const updatedEntries = { ...entries, [students[0]!.id]: 'present' as const };
-    await api.saveAttendance(ctToken, cls1.id, todayISO(), updatedEntries, sub.id);
+    await api.saveAttendance(ctToken, cls1.id, todayISO(), updatedEntries);
 
-    // Admin reassigns (cls1, sub) from facultyA -> facultyB:
-    // Attendance data stays intact, old facultyA loses access, and new facultyB sees & manages the preserved data!
-    await api.setTimetableSlot(admin, { classId: cls1.id, day, period, subjectId: sub.id, teacherId: facultyB.id });
-    expect(await code(api.attendanceRegister(fAToken, cls1.id, todayISO(), sub.id))).toBe('forbidden');
-    const regB = await api.attendanceRegister(fBToken, cls1.id, todayISO(), sub.id);
+    // Teacher portal reference exposes myAttendanceClasses strictly for class teachers
+    const fARef = await api.reference(fAToken);
+    expect(fARef.myAttendanceClasses.some((c) => c.classId === cls1.id)).toBe(false);
+    const ctRef = await api.reference(ctToken);
+    expect(ctRef.myAttendanceClasses.some((c) => c.classId === cls1.id)).toBe(true);
+
+    // Admin assigns facultyB as the new Class Teacher (e.g. while configuring timetable):
+    // Attendance data stays intact, previous Class Teacher loses access, and facultyB inherits it immediately!
+    await api.setClassTeacher(admin, cls1.id, facultyB.id);
+    expect(await code(api.attendanceRegister(ctToken, cls1.id, todayISO()))).toBe('forbidden');
+    const regB = await api.attendanceRegister(fBToken, cls1.id, todayISO());
     expect(regB.record?.entries[students[0]!.id]).toBe('present');
 
-    // Student portal reflects subject-wise attendance cleanly
+    // Student portal reflects daily class attendance cleanly
     const stuAtt = await api.studentAttendance(admin, students[0]!.id);
-    expect(stuAtt.bySubject.some((b) => b.subjectId === sub.id && b.present === 1)).toBe(true);
+    expect(stuAtt.days.some((d) => d.date === todayISO() && d.mark === 'present')).toBe(true);
+    expect(stuAtt.totals.present).toBe(1);
   });
 
   it('persists platform broadcasts in-app for matching school admins while respecting scope', async () => {

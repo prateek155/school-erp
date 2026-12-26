@@ -524,17 +524,15 @@ describe('concurrency and consistency', () => {
     const gpsClass = db.classes.find((c) => c.schoolId === gps.id)!;
     const gpsStudents = db.students.filter((s) => s.schoolId === gps.id && s.classId === gpsClass.id);
     const gpsEntries = Object.fromEntries(gpsStudents.map((s) => [s.id, 'present' as const]));
-    const gpsSubject = db.subjects.find((s) => s.schoolId === gps.id)!;
     const rvaClass = db.classes.find((c) => c.schoolId === rva.id)!;
     const rvaStudents = db.students.filter((s) => s.schoolId === rva.id && s.classId === rvaClass.id);
     const rvaEntries = Object.fromEntries(rvaStudents.map((s) => [s.id, 'present' as const]));
-    const rvaSubject = db.subjects.find((s) => s.schoolId === rva.id)!;
     const gpsInvoice = db.invoices.find((i) => i.schoolId === gps.id)!;
     const date = todayISO();
 
     await Promise.all([
-      api.saveAttendance(gpsLogin.token, gpsClass.id, date, gpsEntries, gpsSubject.id),
-      api.saveAttendance(rvaLogin.token, rvaClass.id, date, rvaEntries, rvaSubject.id),
+      api.saveAttendance(gpsLogin.token, gpsClass.id, date, gpsEntries),
+      api.saveAttendance(rvaLogin.token, rvaClass.id, date, rvaEntries),
       api.recordPayment(gpsLogin.token, gpsInvoice.id, { amount: 100, paidOn: date, method: 'Cash' }),
     ]);
 
@@ -679,15 +677,14 @@ describe('concurrency and consistency', () => {
     const login = await api.signIn(admin.loginId, testPasswordFor('admin'), 'admin');
     batches.length = 0;
     const cls = db.classes.find((c) => c.schoolId === gps.id)!;
-    const subject = db.subjects.find((s) => s.schoolId === gps.id)!;
     const students = db.students.filter((s) => s.schoolId === gps.id && s.classId === cls.id);
     const date = todayISO();
     const present = Object.fromEntries(students.map((s) => [s.id, 'present' as const]));
     const late = Object.fromEntries(students.map((s) => [s.id, 'late' as const]));
 
-    await api.saveAttendance(login.token, cls.id, date, present, subject.id);
-    await api.saveAttendance(login.token, cls.id, date, late, subject.id);
-    const attRows = db.attendance.filter((a) => a.schoolId === gps.id && a.classId === cls.id && a.subjectId === subject.id && a.date === date);
+    await api.saveAttendance(login.token, cls.id, date, present);
+    await api.saveAttendance(login.token, cls.id, date, late);
+    const attRows = db.attendance.filter((a) => a.schoolId === gps.id && a.classId === cls.id && a.date === date);
     expect(attRows).toHaveLength(1);
     expect(attRows[0].entries).toEqual(late);
     const attBatches = batches.filter((b) => b.collections.attendance?.upserts.some((r) => r.id === attRows[0].id));

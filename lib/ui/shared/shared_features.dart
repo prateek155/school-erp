@@ -17,17 +17,13 @@ class AttendanceRegisterPanel extends StatefulWidget {
     super.key,
     required this.session,
     required this.classId,
-    required this.subjectId,
     required this.date,
-    this.subjectLabel,
     this.onSaved,
   });
 
   final SessionController session;
   final String classId;
-  final String subjectId;
   final String date;
-  final String? subjectLabel;
   final VoidCallback? onSaved;
 
   @override
@@ -51,7 +47,7 @@ class _AttendanceRegisterPanelState extends State<AttendanceRegisterPanel> {
   @override
   void didUpdateWidget(covariant AttendanceRegisterPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.classId != widget.classId || oldWidget.subjectId != widget.subjectId || oldWidget.date != widget.date) {
+    if (oldWidget.classId != widget.classId || oldWidget.date != widget.date) {
       _load();
     }
   }
@@ -62,7 +58,7 @@ class _AttendanceRegisterPanelState extends State<AttendanceRegisterPanel> {
       _error = null;
     });
     try {
-      final res = await widget.session.call('attendanceRegister', [widget.classId, widget.date, widget.subjectId]) as Map<String, dynamic>;
+      final res = await widget.session.call('attendanceRegister', [widget.classId, widget.date]) as Map<String, dynamic>;
       if (!mounted) return;
       final rec = res['record'] as Map<String, dynamic>?;
       final rawEntries = (rec?['entries'] as Map<String, dynamic>?) ?? {};
@@ -86,7 +82,7 @@ class _AttendanceRegisterPanelState extends State<AttendanceRegisterPanel> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      final c = await widget.session.call('saveAttendance', [widget.classId, widget.date, _entries, widget.subjectId]) as Map<String, dynamic>;
+      final c = await widget.session.call('saveAttendance', [widget.classId, widget.date, _entries]) as Map<String, dynamic>;
       appToast.success('Attendance saved: ${(c['present'] as num) + (c['late'] as num)} present, ${c['absent']} absent');
       await _load();
       widget.onSaved?.call();
@@ -111,15 +107,14 @@ class _AttendanceRegisterPanelState extends State<AttendanceRegisterPanel> {
         final holiday = d['holiday'] as String?;
         final record = d['record'] as Map<String, dynamic>?;
         final marked = students.where((s) => _entries.containsKey(s['id'])).length;
-        final subjectTitle = (d['subjectName'] as String?) ?? widget.subjectLabel ?? 'Subject';
-        final faculty = ((d['assignedFaculty'] as List<dynamic>?) ?? []).join(', ');
+        final classTeacher = (d['classTeacher'] as String?) ?? 'Unassigned';
 
         return PanelCard(
           flush: true,
-          title: '${d['classLabel']} · $subjectTitle (${Formatting.fmtDate(widget.date, style: 'short')})',
+          title: '${d['classLabel']} · Daily class attendance (${Formatting.fmtDate(widget.date, style: 'short')})',
           actions: [
             if (d['isClassTeacher'] == true && widget.session.me?.user.role == 'teacher')
-              const StatusBadge(value: 'active', labelOverride: 'Class teacher access'),
+              const StatusBadge(value: 'active', labelOverride: 'Class teacher'),
             if (!future && students.isNotEmpty)
               OutlinedButton(
                 onPressed: () => setState(() {
@@ -134,11 +129,10 @@ class _AttendanceRegisterPanelState extends State<AttendanceRegisterPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (faculty.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Text('Assigned faculty: $faculty', style: const TextStyle(fontSize: 12.5, color: KakshaColors.muted)),
-                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Text('Class teacher: $classTeacher', style: const TextStyle(fontSize: 12.5, color: KakshaColors.muted)),
+              ),
               if (!workingDay || holiday != null)
                 Padding(
                   padding: const EdgeInsets.all(12),

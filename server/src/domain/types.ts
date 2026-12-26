@@ -86,7 +86,7 @@ export interface Admission {
 
 export type AttendanceMark = 'present' | 'absent' | 'late' | 'leave';
 export interface AttendanceRecord {
-  id: ID; schoolId: ID; classId: ID; subjectId: ID; teacherId?: ID | null; date: string; entries: Record<ID, AttendanceMark>;
+  id: ID; schoolId: ID; classId: ID; subjectId?: ID | null; teacherId?: ID | null; date: string; entries: Record<ID, AttendanceMark>;
   takenBy: string; updatedAt: string;
 }
 
