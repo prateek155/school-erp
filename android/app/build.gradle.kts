@@ -34,12 +34,12 @@ android {
         create("platform") {
             dimension = "portal"
             applicationIdSuffix = ".platform"
-            resValue("string", "app_name", "Kaksha Platform")
+            resValue("string", "app_name", "Kaksha Super Admin")
         }
         create("admin") {
             dimension = "portal"
             applicationIdSuffix = ".admin"
-            resValue("string", "app_name", "Kaksha Admin")
+            resValue("string", "app_name", "Kaksha School Admin")
         }
         create("faculty") {
             dimension = "portal"
@@ -49,7 +49,7 @@ android {
         create("family") {
             dimension = "portal"
             applicationIdSuffix = ".family"
-            resValue("string", "app_name", "Kaksha Family")
+            resValue("string", "app_name", "Kaksha Student")
         }
     }
 

@@ -117,7 +117,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
                     ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: KakshaColors.ink),
-                      onPressed: () => context.go('/platform/users'),
+                      onPressed: () => context.go('/super-admin/users'),
                       icon: const Icon(Icons.manage_accounts_outlined, size: 17),
                       label: const Text('Manage All Users'),
                     ),
@@ -132,13 +132,13 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
                 label: 'Schools',
                 value: '${schools['total'] ?? 0}',
                 note: '${schools['active'] ?? 0} active · ${schools['suspended'] ?? 0} suspended',
-                onTap: () => context.go('/platform/schools'),
+                onTap: () => context.go('/super-admin/schools'),
               ),
               FactItem(
                 label: 'Total accounts',
                 value: '${users['total'] ?? 0}',
                 note: '${users['suspended'] ?? 0} suspended by owner',
-                onTap: () => context.go('/platform/users'),
+                onTap: () => context.go('/super-admin/users'),
               ),
               FactItem(
                 label: 'Enrolled students',
@@ -149,13 +149,13 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
                 label: 'FCM push devices',
                 value: '${d?['fcmDevices'] ?? 0}',
                 note: 'Web & Android tokens',
-                onTap: () => context.go('/platform/support'),
+                onTap: () => context.go('/super-admin/support'),
               ),
               FactItem(
                 label: 'Audit trail events',
                 value: '${d?['totalAuditLogs'] ?? 0}',
                 note: 'Platform + all schools',
-                onTap: () => context.go('/platform/audit'),
+                onTap: () => context.go('/super-admin/audit'),
               ),
             ],
           ),
@@ -165,7 +165,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
               final twoCol = constraints.maxWidth >= 820;
               final rolesCard = PanelCard(
                 title: 'Accounts breakdown by role',
-                actions: [OutlinedButton(onPressed: () => context.go('/platform/users'), child: const Text('All users'))],
+                actions: [OutlinedButton(onPressed: () => context.go('/super-admin/users'), child: const Text('All users'))],
                 child: DetailList(
                   items: [
                     ('Super Admins (Platform Owner)', '${byRole['platform'] ?? 0}'),
@@ -180,7 +180,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
 
               final modulesCard = PanelCard(
                 title: 'Module adoption across schools',
-                actions: [OutlinedButton(onPressed: () => context.go('/platform/modules'), child: const Text('Module matrix'))],
+                actions: [OutlinedButton(onPressed: () => context.go('/super-admin/modules'), child: const Text('Module matrix'))],
                 child: Column(
                   children: [
                     for (final m in modules)
@@ -221,7 +221,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Subscriptions needing attention (Trial / Past due)',
-              actions: [OutlinedButton(onPressed: () => context.go('/platform/billing'), child: const Text('Subscriptions'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/super-admin/billing'), child: const Text('Subscriptions'))],
               flush: true,
               child: ResponsiveTable<Map<String, dynamic>>(
                 rows: attention,
@@ -231,7 +231,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
                     head: 'School',
                     lead: true,
                     cell: (s) => InkWell(
-                      onTap: () => context.go('/platform/schools/${s['id']}'),
+                      onTap: () => context.go('/super-admin/schools/${s['id']}'),
                       child: Text('${s['name']} (${s['code']})', style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w700)),
                     ),
                   ),
@@ -245,7 +245,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
           const SizedBox(height: 16),
           PanelCard(
             title: 'Recent software activity (Global)',
-            actions: [OutlinedButton(onPressed: () => context.go('/platform/audit'), child: const Text('All audit logs'))],
+            actions: [OutlinedButton(onPressed: () => context.go('/super-admin/audit'), child: const Text('All audit logs'))],
             flush: true,
             child: ResponsiveTable<Map<String, dynamic>>(
               rows: logs,
@@ -644,7 +644,7 @@ class _PlatformModulesScreenState extends State<PlatformModulesScreen> {
                           title: '${s['name']} (${s['code']})',
                           actions: [
                             StatusBadge(value: s['status'] as String? ?? 'active'),
-                            TextButton(onPressed: () => context.go('/platform/schools/${s['id']}'), child: const Text('Open school')),
+                            TextButton(onPressed: () => context.go('/super-admin/schools/${s['id']}'), child: const Text('Open school')),
                           ],
                           child: Wrap(
                             spacing: 10,
@@ -800,7 +800,7 @@ class _PlatformBillingScreenState extends State<PlatformBillingScreen> {
                   head: 'School',
                   lead: true,
                   cell: (s) => InkWell(
-                    onTap: () => context.go('/platform/schools/${s['id']}'),
+                    onTap: () => context.go('/super-admin/schools/${s['id']}'),
                     child: Text('${s['name']} (${s['code']})', style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w700)),
                   ),
                 ),

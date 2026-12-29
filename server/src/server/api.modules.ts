@@ -205,7 +205,7 @@ export const modules = {
             userIds: parentIds,
             title: `Attendance alert: ${s.name}`,
             body: `${s.name} (${label(cls)}) was marked ${mark} today (${date}).`,
-            data: { type: 'attendance', route: '/family/attendance', studentId: s.id },
+            data: { type: 'attendance', route: '/student/attendance', studentId: s.id },
           });
         }
       }
@@ -427,7 +427,7 @@ export const modules = {
         userIds: targetUsers,
         title: `Results published: ${e.name}`,
         body: `Report cards for ${e.name} are now available in your portal.`,
-        data: { type: 'exam_published', route: '/family/results', examId: e.id },
+        data: { type: 'exam_published', route: '/student/results', examId: e.id },
       });
     }
   }),
@@ -567,7 +567,7 @@ export const modules = {
       userIds: parentIds,
       title: `New fee invoice: ${str(d.title)}`,
       body: `Due on ${d.dueOn}. Open Fees in the family portal for invoice details.`,
-      data: { type: 'fee_invoice', route: '/family/fees' },
+      data: { type: 'fee_invoice', route: '/student/fees' },
     });
     return { created: targets.length };
   }),
@@ -604,7 +604,7 @@ export const modules = {
       userIds: recipients,
       title: `Fee payment recorded (${p.receiptNo})`,
       body: `${amount} received on ${p.paidOn} for ${inv.title} (${inv.number}) via ${p.method}.`,
-      data: { type: 'fee_payment', route: '/family/fees', receiptNo: p.receiptNo },
+      data: { type: 'fee_payment', route: '/student/fees', receiptNo: p.receiptNo },
     });
     return p;
   }),
@@ -820,7 +820,7 @@ export const modules = {
       userIds: targets,
       title: `Homework: ${h.title}`,
       body: `${subjectName(ctx, h.subjectId)} (${label(classOf(ctx, h.classId))}) · Due ${h.dueOn}`,
-      data: { type: 'homework', route: '/family/homework', homeworkId: h.id },
+      data: { type: 'homework', route: '/student/homework', homeworkId: h.id },
     });
     return h;
   }),

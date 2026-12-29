@@ -294,4 +294,44 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('PortalFlavor maps URL slugs, routes, and icon assets cleanly for all four portals', (WidgetTester tester) async {
+    expect(PortalFlavor.fromString('super-admin'), PortalFlavor.platform);
+    expect(PortalFlavor.fromString('school-admin'), PortalFlavor.admin);
+    expect(PortalFlavor.fromString('faculty'), PortalFlavor.faculty);
+    expect(PortalFlavor.fromString('student'), PortalFlavor.family);
+
+    expect(PortalFlavor.platform.urlSlug, 'super-admin');
+    expect(PortalFlavor.admin.urlSlug, 'school-admin');
+    expect(PortalFlavor.faculty.urlSlug, 'faculty');
+    expect(PortalFlavor.family.urlSlug, 'student');
+
+    expect(PortalFlavor.platform.homeRoute, '/super-admin');
+    expect(PortalFlavor.admin.homeRoute, '/school-admin');
+    expect(PortalFlavor.faculty.homeRoute, '/faculty');
+    expect(PortalFlavor.family.homeRoute, '/student');
+
+    expect(SessionController.homeRouteForRole('platform'), '/super-admin');
+    expect(SessionController.homeRouteForRole('admin'), '/school-admin');
+    expect(SessionController.homeRouteForRole('teacher'), '/faculty');
+    expect(SessionController.homeRouteForRole('student'), '/student');
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              PortalAppIcon(flavor: PortalFlavor.platform),
+              PortalAppIcon(flavor: PortalFlavor.admin),
+              PortalAppIcon(flavor: PortalFlavor.faculty),
+              PortalAppIcon(flavor: PortalFlavor.family),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PortalAppIcon), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
+  });
 }

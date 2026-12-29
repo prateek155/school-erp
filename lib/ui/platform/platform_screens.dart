@@ -143,7 +143,7 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
                     head: 'School',
                     lead: true,
                     cell: (r) => InkWell(
-                      onTap: () => context.go('/platform/schools/${r['id']}'),
+                      onTap: () => context.go('/super-admin/schools/${r['id']}'),
                       child: Text(
                         r['name'] as String,
                         style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w700, decoration: TextDecoration.underline),
@@ -235,7 +235,7 @@ class _PlatformSchoolDetailScreenState extends State<PlatformSchoolDetailScreen>
           children: [
             PageHeader(
               backLabel: 'schools',
-              onBack: () => context.go('/platform/schools'),
+              onBack: () => context.go('/super-admin/schools'),
               title: '${s.name} (${s.status.toUpperCase()})',
               subtitle: '${s.code}, ${s.city}. Workspace created ${Formatting.fmtDate(s.createdAt)}.',
               actions: [

@@ -116,7 +116,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen> {
         appToast.success('Student added cleanly');
         if (mounted && (created['id'] as String?) != null) {
           await _load();
-          if (mounted) context.go('/admin/students/${created['id']}');
+          if (mounted) context.go('/school-admin/students/${created['id']}');
         }
       },
     );
@@ -213,7 +213,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen> {
                   head: 'Student',
                   lead: true,
                   cell: (r) => InkWell(
-                    onTap: () => context.go('/admin/students/${r['id']}'),
+                    onTap: () => context.go('/school-admin/students/${r['id']}'),
                     child: Text(
                       r['name'] as String? ?? '',
                       style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w600),
@@ -228,7 +228,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen> {
                 TableCol(
                   head: '',
                   cell: (r) => TextButton(
-                    onPressed: () => context.go('/admin/students/${r['id']}'),
+                    onPressed: () => context.go('/school-admin/students/${r['id']}'),
                     child: const Text('Open'),
                   ),
                 ),
@@ -428,7 +428,7 @@ class _AdminStudentDetailScreenState extends State<AdminStudentDetailScreen> {
               title: s['name'] as String? ?? 'Student',
               subtitle: '${b['classLabel'] ?? ''} · Admission ${s['admissionNo'] ?? ''} · Roll ${s['rollNo'] ?? ''}',
               backLabel: 'Students',
-              onBack: () => context.go('/admin/students'),
+              onBack: () => context.go('/school-admin/students'),
               actions: [
                 StatusBadge(value: s['status'] as String? ?? 'enrolled'),
                 OutlinedButton(onPressed: () => _editStudent(s), child: const Text('Edit')),
@@ -859,7 +859,7 @@ class _AdminGuardiansScreenState extends State<AdminGuardiansScreen> {
                         for (final k in kids)
                           InputChip(
                             label: Text('${k['name']} (${k['classLabel'] ?? ''})'),
-                            onPressed: () => context.go('/admin/students/${k['id']}'),
+                            onPressed: () => context.go('/school-admin/students/${k['id']}'),
                             deleteIcon: const Icon(Icons.close, size: 15),
                             deleteButtonTooltipMessage: 'Unpair from ${g['name']}',
                             onDeleted: () => _unpairChild(g, k),
@@ -1225,7 +1225,7 @@ class _AdminAdmissionsScreenState extends State<AdminAdmissionsScreen> {
                           ),
                         if (st == 'enrolled' && (r['studentId'] as String?) != null)
                           TextButton(
-                            onPressed: () => context.go('/admin/students/${r['studentId']}'),
+                            onPressed: () => context.go('/school-admin/students/${r['studentId']}'),
                             child: const Text('View student'),
                           ),
                       ],

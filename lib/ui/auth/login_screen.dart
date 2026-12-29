@@ -211,15 +211,10 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                    ),
-                    child: const Icon(Icons.school_rounded, color: Colors.white, size: 22),
+                  PortalAppIcon(
+                    flavor: flavorInfo,
+                    size: 44,
+                    radius: 11,
                   ),
                   const SizedBox(width: 12),
                   Expanded(

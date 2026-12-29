@@ -24,6 +24,7 @@ import 'ui/admin/admin_staff_attendance.dart';
 import 'ui/auth/kiosk_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/core/app_shell.dart';
+import 'ui/core/widgets.dart';
 import 'ui/faculty/faculty_calendar.dart';
 import 'ui/faculty/faculty_my_attendance.dart';
 import 'ui/faculty/faculty_screens.dart';
@@ -174,10 +175,26 @@ GoRouter _buildRouter(SessionController session) {
       if (loc == '/' || loc == '/login') return home;
       if (loc == '/kiosk' || loc == '/privacy-policy' || loc == '/terms' || loc == '/data-deletion') return null;
 
-      if (loc.startsWith('/platform') && role != 'platform') return home;
-      if (loc.startsWith('/admin') && role != 'admin') return home;
-      if (loc.startsWith('/teacher') && role != 'teacher') return home;
-      if (loc.startsWith('/family') && role != 'student' && role != 'parent') return home;
+      // Support legacy portal route prefixes via automatic redirect to the new URL names.
+      String? legacyTarget;
+      if (loc == '/platform' || loc.startsWith('/platform/')) {
+        legacyTarget = '/super-admin${loc.substring('/platform'.length)}';
+      } else if (loc == '/admin' || loc.startsWith('/admin/')) {
+        legacyTarget = '/school-admin${loc.substring('/admin'.length)}';
+      } else if (loc == '/teacher' || loc.startsWith('/teacher/')) {
+        legacyTarget = '/faculty${loc.substring('/teacher'.length)}';
+      } else if (loc == '/family' || loc.startsWith('/family/')) {
+        legacyTarget = '/student${loc.substring('/family'.length)}';
+      }
+      if (legacyTarget != null) {
+        final q = state.uri.query;
+        return q.isEmpty ? legacyTarget : '$legacyTarget?$q';
+      }
+
+      if (loc.startsWith('/super-admin') && role != 'platform') return home;
+      if (loc.startsWith('/school-admin') && role != 'admin') return home;
+      if (loc.startsWith('/faculty') && role != 'teacher') return home;
+      if (loc.startsWith('/student') && role != 'student' && role != 'parent') return home;
 
       return null;
     },
@@ -198,39 +215,39 @@ GoRouter _buildRouter(SessionController session) {
       ),
 
       // ── Platform / Super Admin ──
-      GoRoute(path: '/platform', builder: (c, s) => portalShell('platform', s, PlatformDashboardScreen(session: session))),
-      GoRoute(path: '/platform/schools', builder: (c, s) => portalShell('platform', s, PlatformSchoolsScreen(session: session))),
+      GoRoute(path: '/super-admin', builder: (c, s) => portalShell('platform', s, PlatformDashboardScreen(session: session))),
+      GoRoute(path: '/super-admin/schools', builder: (c, s) => portalShell('platform', s, PlatformSchoolsScreen(session: session))),
       GoRoute(
-        path: '/platform/schools/:id',
+        path: '/super-admin/schools/:id',
         builder: (c, s) => portalShell('platform', s, PlatformSchoolDetailScreen(session: session, schoolId: s.pathParameters['id']!)),
       ),
-      GoRoute(path: '/platform/users', builder: (c, s) => portalShell('platform', s, PlatformUsersScreen(session: session))),
-      GoRoute(path: '/platform/modules', builder: (c, s) => portalShell('platform', s, PlatformModulesScreen(session: session))),
-      GoRoute(path: '/platform/billing', builder: (c, s) => portalShell('platform', s, PlatformBillingScreen(session: session))),
-      GoRoute(path: '/platform/support', builder: (c, s) => portalShell('platform', s, PlatformSupportScreen(session: session))),
-      GoRoute(path: '/platform/audit', builder: (c, s) => portalShell('platform', s, PlatformAuditScreen(session: session))),
+      GoRoute(path: '/super-admin/users', builder: (c, s) => portalShell('platform', s, PlatformUsersScreen(session: session))),
+      GoRoute(path: '/super-admin/modules', builder: (c, s) => portalShell('platform', s, PlatformModulesScreen(session: session))),
+      GoRoute(path: '/super-admin/billing', builder: (c, s) => portalShell('platform', s, PlatformBillingScreen(session: session))),
+      GoRoute(path: '/super-admin/support', builder: (c, s) => portalShell('platform', s, PlatformSupportScreen(session: session))),
+      GoRoute(path: '/super-admin/audit', builder: (c, s) => portalShell('platform', s, PlatformAuditScreen(session: session))),
 
       // ── School Admin ──
-      GoRoute(path: '/admin', builder: (c, s) => adminPage(s, AdminDashboardScreen(session: session))),
-      GoRoute(path: '/admin/students', builder: (c, s) => adminPage(s, AdminStudentsScreen(session: session))),
+      GoRoute(path: '/school-admin', builder: (c, s) => adminPage(s, AdminDashboardScreen(session: session))),
+      GoRoute(path: '/school-admin/students', builder: (c, s) => adminPage(s, AdminStudentsScreen(session: session))),
       GoRoute(
-        path: '/admin/students/:id',
+        path: '/school-admin/students/:id',
         builder: (c, s) => adminPage(s, AdminStudentDetailScreen(session: session, studentId: s.pathParameters['id']!)),
       ),
-      GoRoute(path: '/admin/guardians', builder: (c, s) => adminPage(s, AdminGuardiansScreen(session: session))),
-      GoRoute(path: '/admin/teachers', builder: (c, s) => adminPage(s, AdminTeachersScreen(session: session))),
-      GoRoute(path: '/admin/staff-attendance', builder: (c, s) => adminPage(s, AdminStaffAttendanceScreen(session: session), module: 'attendance')),
-      GoRoute(path: '/admin/admissions', builder: (c, s) => adminPage(s, AdminAdmissionsScreen(session: session))),
-      GoRoute(path: '/admin/classes', builder: (c, s) => adminPage(s, AdminClassesScreen(session: session))),
-      GoRoute(path: '/admin/attendance', builder: (c, s) => adminPage(s, AdminAttendanceScreen(session: session), module: 'attendance')),
-      GoRoute(path: '/admin/timetable', builder: (c, s) => adminPage(s, AdminTimetableScreen(session: session), module: 'timetable')),
-      GoRoute(path: '/admin/exams', builder: (c, s) => adminPage(s, AdminExamsScreen(session: session), module: 'exams')),
+      GoRoute(path: '/school-admin/guardians', builder: (c, s) => adminPage(s, AdminGuardiansScreen(session: session))),
+      GoRoute(path: '/school-admin/teachers', builder: (c, s) => adminPage(s, AdminTeachersScreen(session: session))),
+      GoRoute(path: '/school-admin/staff-attendance', builder: (c, s) => adminPage(s, AdminStaffAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/school-admin/admissions', builder: (c, s) => adminPage(s, AdminAdmissionsScreen(session: session))),
+      GoRoute(path: '/school-admin/classes', builder: (c, s) => adminPage(s, AdminClassesScreen(session: session))),
+      GoRoute(path: '/school-admin/attendance', builder: (c, s) => adminPage(s, AdminAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/school-admin/timetable', builder: (c, s) => adminPage(s, AdminTimetableScreen(session: session), module: 'timetable')),
+      GoRoute(path: '/school-admin/exams', builder: (c, s) => adminPage(s, AdminExamsScreen(session: session), module: 'exams')),
       GoRoute(
-        path: '/admin/exams/:id',
+        path: '/school-admin/exams/:id',
         builder: (c, s) => adminPage(s, AdminExamDetailScreen(session: session, examId: s.pathParameters['id']!), module: 'exams'),
       ),
       GoRoute(
-        path: '/admin/exams/:id/class/:classId/subject/:subjectId',
+        path: '/school-admin/exams/:id/class/:classId/subject/:subjectId',
         builder: (c, s) => adminPage(
           s,
           MarksSheetScreen(
@@ -238,46 +255,46 @@ GoRouter _buildRouter(SessionController session) {
             examId: s.pathParameters['id']!,
             classId: s.pathParameters['classId']!,
             subjectId: s.pathParameters['subjectId']!,
-            basePath: '/admin/exams',
+            basePath: '/school-admin/exams',
           ),
           module: 'exams',
         ),
       ),
       GoRoute(
-        path: '/admin/exams/:id/results/:classId',
+        path: '/school-admin/exams/:id/results/:classId',
         builder: (c, s) => adminPage(
           s,
           ClassResultsScreen(
             session: session,
             examId: s.pathParameters['id']!,
             classId: s.pathParameters['classId']!,
-            basePath: '/admin/exams',
+            basePath: '/school-admin/exams',
           ),
           module: 'exams',
         ),
       ),
-      GoRoute(path: '/admin/homework', builder: (c, s) => adminPage(s, AdminHomeworkScreen(session: session), module: 'homework')),
-      GoRoute(path: '/admin/fees', builder: (c, s) => adminPage(s, AdminFeesScreen(session: session), module: 'fees')),
-      GoRoute(path: '/admin/notices', builder: (c, s) => adminPage(s, AdminNoticesScreen(session: session), module: 'communication')),
-      GoRoute(path: '/admin/requests', builder: (c, s) => adminPage(s, AdminRequestsScreen(session: session), module: 'communication')),
-      GoRoute(path: '/admin/reports', builder: (c, s) => adminPage(s, AdminReportsScreen(session: session))),
-      GoRoute(path: '/admin/accounts', builder: (c, s) => adminPage(s, AdminAccountsScreen(session: session))),
-      GoRoute(path: '/admin/calendar', builder: (c, s) => adminPage(s, AdminCalendarsScreen(session: session))),
-      GoRoute(path: '/admin/settings', builder: (c, s) => adminPage(s, AdminSettingsScreen(session: session))),
-      GoRoute(path: '/admin/plan', builder: (c, s) => adminPage(s, AdminPlanScreen(session: session))),
-      GoRoute(path: '/admin/audit', builder: (c, s) => adminPage(s, AdminAuditScreen(session: session))),
+      GoRoute(path: '/school-admin/homework', builder: (c, s) => adminPage(s, AdminHomeworkScreen(session: session), module: 'homework')),
+      GoRoute(path: '/school-admin/fees', builder: (c, s) => adminPage(s, AdminFeesScreen(session: session), module: 'fees')),
+      GoRoute(path: '/school-admin/notices', builder: (c, s) => adminPage(s, AdminNoticesScreen(session: session), module: 'communication')),
+      GoRoute(path: '/school-admin/requests', builder: (c, s) => adminPage(s, AdminRequestsScreen(session: session), module: 'communication')),
+      GoRoute(path: '/school-admin/reports', builder: (c, s) => adminPage(s, AdminReportsScreen(session: session))),
+      GoRoute(path: '/school-admin/accounts', builder: (c, s) => adminPage(s, AdminAccountsScreen(session: session))),
+      GoRoute(path: '/school-admin/calendar', builder: (c, s) => adminPage(s, AdminCalendarsScreen(session: session))),
+      GoRoute(path: '/school-admin/settings', builder: (c, s) => adminPage(s, AdminSettingsScreen(session: session))),
+      GoRoute(path: '/school-admin/plan', builder: (c, s) => adminPage(s, AdminPlanScreen(session: session))),
+      GoRoute(path: '/school-admin/audit', builder: (c, s) => adminPage(s, AdminAuditScreen(session: session))),
 
       // ── Faculty / Teacher ──
-      GoRoute(path: '/teacher', builder: (c, s) => teacherPage(s, FacultyTodayScreen(session: session))),
-      GoRoute(path: '/teacher/my-attendance', builder: (c, s) => teacherPage(s, FacultyMyAttendanceScreen(session: session), module: 'attendance')),
-      GoRoute(path: '/teacher/classes', builder: (c, s) => teacherPage(s, FacultyClassesScreen(session: session))),
+      GoRoute(path: '/faculty', builder: (c, s) => teacherPage(s, FacultyTodayScreen(session: session))),
+      GoRoute(path: '/faculty/my-attendance', builder: (c, s) => teacherPage(s, FacultyMyAttendanceScreen(session: session), module: 'attendance')),
+      GoRoute(path: '/faculty/classes', builder: (c, s) => teacherPage(s, FacultyClassesScreen(session: session))),
       GoRoute(
-        path: '/teacher/classes/:id',
+        path: '/faculty/classes/:id',
         builder: (c, s) => teacherPage(s, FacultyClassDetailScreen(session: session, classId: s.pathParameters['id']!)),
       ),
-      GoRoute(path: '/teacher/calendar', builder: (c, s) => teacherPage(s, FacultyCalendarScreen(session: session))),
+      GoRoute(path: '/faculty/calendar', builder: (c, s) => teacherPage(s, FacultyCalendarScreen(session: session))),
       GoRoute(
-        path: '/teacher/attendance',
+        path: '/faculty/attendance',
         builder: (c, s) => teacherPage(
           s,
           FacultyAttendanceScreen(
@@ -287,17 +304,17 @@ GoRouter _buildRouter(SessionController session) {
           module: 'attendance',
         ),
       ),
-      GoRoute(path: '/teacher/marks', builder: (c, s) => teacherPage(s, FacultyMarksScreen(session: session), module: 'exams')),
+      GoRoute(path: '/faculty/marks', builder: (c, s) => teacherPage(s, FacultyMarksScreen(session: session), module: 'exams')),
       GoRoute(
-        path: '/teacher/marks/:id',
+        path: '/faculty/marks/:id',
         builder: (c, s) => teacherPage(
           s,
-          ExamDetailScreen(session: session, examId: s.pathParameters['id']!, basePath: '/teacher/marks', backLabel: 'Exams'),
+          ExamDetailScreen(session: session, examId: s.pathParameters['id']!, basePath: '/faculty/marks', backLabel: 'Exams'),
           module: 'exams',
         ),
       ),
       GoRoute(
-        path: '/teacher/marks/:id/class/:classId/subject/:subjectId',
+        path: '/faculty/marks/:id/class/:classId/subject/:subjectId',
         builder: (c, s) => teacherPage(
           s,
           MarksSheetScreen(
@@ -305,39 +322,39 @@ GoRouter _buildRouter(SessionController session) {
             examId: s.pathParameters['id']!,
             classId: s.pathParameters['classId']!,
             subjectId: s.pathParameters['subjectId']!,
-            basePath: '/teacher/marks',
+            basePath: '/faculty/marks',
           ),
           module: 'exams',
         ),
       ),
       GoRoute(
-        path: '/teacher/marks/:id/results/:classId',
+        path: '/faculty/marks/:id/results/:classId',
         builder: (c, s) => teacherPage(
           s,
           ClassResultsScreen(
             session: session,
             examId: s.pathParameters['id']!,
             classId: s.pathParameters['classId']!,
-            basePath: '/teacher/marks',
+            basePath: '/faculty/marks',
           ),
           module: 'exams',
         ),
       ),
-      GoRoute(path: '/teacher/homework', builder: (c, s) => teacherPage(s, FacultyHomeworkScreen(session: session), module: 'homework')),
-      GoRoute(path: '/teacher/timetable', builder: (c, s) => teacherPage(s, FacultyTimetableScreen(session: session), module: 'timetable')),
-      GoRoute(path: '/teacher/notices', builder: (c, s) => teacherPage(s, FacultyNoticesScreen(session: session), module: 'communication')),
-      GoRoute(path: '/teacher/messages', builder: (c, s) => teacherPage(s, FacultyMessagesScreen(session: session), module: 'communication')),
+      GoRoute(path: '/faculty/homework', builder: (c, s) => teacherPage(s, FacultyHomeworkScreen(session: session), module: 'homework')),
+      GoRoute(path: '/faculty/timetable', builder: (c, s) => teacherPage(s, FacultyTimetableScreen(session: session), module: 'timetable')),
+      GoRoute(path: '/faculty/notices', builder: (c, s) => teacherPage(s, FacultyNoticesScreen(session: session), module: 'communication')),
+      GoRoute(path: '/faculty/messages', builder: (c, s) => teacherPage(s, FacultyMessagesScreen(session: session), module: 'communication')),
 
-      // ── Student & Parent (shared Family portal) ──
-      GoRoute(path: '/family', builder: (c, s) => familyPage(s, (cs) => FamilyOverviewScreen(session: session, child: cs.selectedChild!))),
-      GoRoute(path: '/family/calendar', builder: (c, s) => familyPage(s, (_) => FamilyCalendarScreen(session: session))),
-      GoRoute(path: '/family/timetable', builder: (c, s) => familyPage(s, (cs) => FamilyTimetableScreen(session: session, child: cs.selectedChild!), module: 'timetable')),
-      GoRoute(path: '/family/attendance', builder: (c, s) => familyPage(s, (cs) => FamilyAttendanceScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'attendance')),
-      GoRoute(path: '/family/homework', builder: (c, s) => familyPage(s, (cs) => FamilyHomeworkScreen(session: session, child: cs.selectedChild!), module: 'homework')),
-      GoRoute(path: '/family/results', builder: (c, s) => familyPage(s, (cs) => FamilyResultsScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'exams')),
-      GoRoute(path: '/family/fees', builder: (c, s) => familyPage(s, (cs) => FamilyFeesScreen(session: session, child: cs.selectedChild!), module: 'fees')),
-      GoRoute(path: '/family/notices', builder: (c, s) => familyPage(s, (cs) => FamilyNoticesScreen(session: session, child: cs.selectedChild!), module: 'communication')),
-      GoRoute(path: '/family/requests', builder: (c, s) => familyPage(s, (cs) => FamilyRequestsScreen(session: session, children: cs.children), module: 'communication')),
+      // ── Student & Parent (shared Student portal) ──
+      GoRoute(path: '/student', builder: (c, s) => familyPage(s, (cs) => FamilyOverviewScreen(session: session, child: cs.selectedChild!))),
+      GoRoute(path: '/student/calendar', builder: (c, s) => familyPage(s, (_) => FamilyCalendarScreen(session: session))),
+      GoRoute(path: '/student/timetable', builder: (c, s) => familyPage(s, (cs) => FamilyTimetableScreen(session: session, child: cs.selectedChild!), module: 'timetable')),
+      GoRoute(path: '/student/attendance', builder: (c, s) => familyPage(s, (cs) => FamilyAttendanceScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'attendance')),
+      GoRoute(path: '/student/homework', builder: (c, s) => familyPage(s, (cs) => FamilyHomeworkScreen(session: session, child: cs.selectedChild!), module: 'homework')),
+      GoRoute(path: '/student/results', builder: (c, s) => familyPage(s, (cs) => FamilyResultsScreen(session: session, studentId: cs.selectedChild!['id'] as String), module: 'exams')),
+      GoRoute(path: '/student/fees', builder: (c, s) => familyPage(s, (cs) => FamilyFeesScreen(session: session, child: cs.selectedChild!), module: 'fees')),
+      GoRoute(path: '/student/notices', builder: (c, s) => familyPage(s, (cs) => FamilyNoticesScreen(session: session, child: cs.selectedChild!), module: 'communication')),
+      GoRoute(path: '/student/requests', builder: (c, s) => familyPage(s, (cs) => FamilyRequestsScreen(session: session, children: cs.children), module: 'communication')),
     ],
     errorBuilder: (context, state) => session.isSignedIn
         ? portalShell(SessionController.portalOfRole(session.me!.user.role), state, NotFoundView(session: session))
@@ -358,14 +375,10 @@ class _BootRestoreSplash extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  gradient: KakshaColors.accentGradient,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.school_rounded, color: Colors.white, size: 28),
+              PortalAppIcon(
+                flavor: flavor,
+                size: 56,
+                radius: 14,
               ),
               const SizedBox(height: 16),
               Text(

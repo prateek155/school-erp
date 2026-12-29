@@ -63,10 +63,10 @@ class SessionController extends ChangeNotifier {
       };
 
   static String homeRouteForRole(String role) => switch (role) {
-        'platform' => '/platform',
-        'admin' => '/admin',
-        'teacher' => '/teacher',
-        _ => '/family',
+        'platform' => '/super-admin',
+        'admin' => '/school-admin',
+        'teacher' => '/faculty',
+        _ => '/student',
       };
 
   Future<void> init() async {

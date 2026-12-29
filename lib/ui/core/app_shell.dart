@@ -36,74 +36,74 @@ class NavGroupSpec {
 const Map<String, List<NavGroupSpec>> kPortalNav = {
   'platform': [
     NavGroupSpec(title: 'Control Center', items: [
-      NavItemSpec(to: '/platform', label: 'Dashboard', icon: Icons.dashboard_outlined),
-      NavItemSpec(to: '/platform/schools', label: 'Schools', icon: Icons.apartment_outlined),
-      NavItemSpec(to: '/platform/users', label: 'All users', icon: Icons.group_outlined),
+      NavItemSpec(to: '/super-admin', label: 'Dashboard', icon: Icons.dashboard_outlined),
+      NavItemSpec(to: '/super-admin/schools', label: 'Schools', icon: Icons.apartment_outlined),
+      NavItemSpec(to: '/super-admin/users', label: 'All users', icon: Icons.group_outlined),
     ]),
     NavGroupSpec(title: 'Platform Controls', items: [
-      NavItemSpec(to: '/platform/modules', label: 'Modules matrix', icon: Icons.extension_outlined),
-      NavItemSpec(to: '/platform/billing', label: 'Subscriptions', icon: Icons.credit_card_outlined),
-      NavItemSpec(to: '/platform/support', label: 'Support & broadcasts', icon: Icons.campaign_outlined),
-      NavItemSpec(to: '/platform/audit', label: 'Global audit logs', icon: Icons.history),
+      NavItemSpec(to: '/super-admin/modules', label: 'Modules matrix', icon: Icons.extension_outlined),
+      NavItemSpec(to: '/super-admin/billing', label: 'Subscriptions', icon: Icons.credit_card_outlined),
+      NavItemSpec(to: '/super-admin/support', label: 'Support & broadcasts', icon: Icons.campaign_outlined),
+      NavItemSpec(to: '/super-admin/audit', label: 'Global audit logs', icon: Icons.history),
     ]),
   ],
   'admin': [
     NavGroupSpec(items: [
-      NavItemSpec(to: '/admin', label: 'Dashboard', icon: Icons.dashboard_outlined),
+      NavItemSpec(to: '/school-admin', label: 'Dashboard', icon: Icons.dashboard_outlined),
     ]),
     NavGroupSpec(title: 'People', items: [
-      NavItemSpec(to: '/admin/students', label: 'Students', icon: Icons.school_outlined),
-      NavItemSpec(to: '/admin/guardians', label: 'Parents & guardians', icon: Icons.family_restroom_outlined),
-      NavItemSpec(to: '/admin/teachers', label: 'Teachers', icon: Icons.person_outline),
-      NavItemSpec(to: '/admin/staff-attendance', label: 'Staff attendance', icon: Icons.badge_outlined, module: 'attendance'),
-      NavItemSpec(to: '/admin/admissions', label: 'Admissions', icon: Icons.how_to_reg_outlined),
+      NavItemSpec(to: '/school-admin/students', label: 'Students', icon: Icons.school_outlined),
+      NavItemSpec(to: '/school-admin/guardians', label: 'Parents & guardians', icon: Icons.family_restroom_outlined),
+      NavItemSpec(to: '/school-admin/teachers', label: 'Teachers', icon: Icons.person_outline),
+      NavItemSpec(to: '/school-admin/staff-attendance', label: 'Staff attendance', icon: Icons.badge_outlined, module: 'attendance'),
+      NavItemSpec(to: '/school-admin/admissions', label: 'Admissions', icon: Icons.how_to_reg_outlined),
     ]),
     NavGroupSpec(title: 'Academics', items: [
-      NavItemSpec(to: '/admin/classes', label: 'Classes & subjects', icon: Icons.class_outlined),
-      NavItemSpec(to: '/admin/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
-      NavItemSpec(to: '/admin/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
-      NavItemSpec(to: '/admin/exams', label: 'Exams & results', icon: Icons.grading_outlined, module: 'exams'),
-      NavItemSpec(to: '/admin/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
+      NavItemSpec(to: '/school-admin/classes', label: 'Classes & subjects', icon: Icons.class_outlined),
+      NavItemSpec(to: '/school-admin/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
+      NavItemSpec(to: '/school-admin/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
+      NavItemSpec(to: '/school-admin/exams', label: 'Exams & results', icon: Icons.grading_outlined, module: 'exams'),
+      NavItemSpec(to: '/school-admin/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
     ]),
     NavGroupSpec(title: 'Office', items: [
-      NavItemSpec(to: '/admin/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees'),
-      NavItemSpec(to: '/admin/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
-      NavItemSpec(to: '/admin/requests', label: 'Requests from families', icon: Icons.forum_outlined, module: 'communication'),
-      NavItemSpec(to: '/admin/reports', label: 'Reports & CSV exports', icon: Icons.download_outlined),
+      NavItemSpec(to: '/school-admin/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees'),
+      NavItemSpec(to: '/school-admin/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
+      NavItemSpec(to: '/school-admin/requests', label: 'Requests from families', icon: Icons.forum_outlined, module: 'communication'),
+      NavItemSpec(to: '/school-admin/reports', label: 'Reports & CSV exports', icon: Icons.download_outlined),
     ]),
     NavGroupSpec(title: 'Administration', items: [
-      NavItemSpec(to: '/admin/accounts', label: 'Accounts & access', icon: Icons.admin_panel_settings_outlined),
-      NavItemSpec(to: '/admin/calendar', label: 'Calendars', icon: Icons.event_outlined),
-      NavItemSpec(to: '/admin/settings', label: 'School settings', icon: Icons.settings_outlined),
-      NavItemSpec(to: '/admin/plan', label: 'Plan & modules', icon: Icons.extension_outlined),
-      NavItemSpec(to: '/admin/audit', label: 'School audit log', icon: Icons.history),
+      NavItemSpec(to: '/school-admin/accounts', label: 'Accounts & access', icon: Icons.admin_panel_settings_outlined),
+      NavItemSpec(to: '/school-admin/calendar', label: 'Calendars', icon: Icons.event_outlined),
+      NavItemSpec(to: '/school-admin/settings', label: 'School settings', icon: Icons.settings_outlined),
+      NavItemSpec(to: '/school-admin/plan', label: 'Plan & modules', icon: Icons.extension_outlined),
+      NavItemSpec(to: '/school-admin/audit', label: 'School audit log', icon: Icons.history),
     ]),
   ],
   'teacher': [
     NavGroupSpec(items: [
-      NavItemSpec(to: '/teacher', label: 'Today', icon: Icons.today_outlined),
-      NavItemSpec(to: '/teacher/my-attendance', label: 'My attendance', icon: Icons.fingerprint, module: 'attendance'),
-      NavItemSpec(to: '/teacher/classes', label: 'My classes', icon: Icons.class_outlined),
-      NavItemSpec(to: '/teacher/calendar', label: 'Calendar', icon: Icons.event_outlined),
-      NavItemSpec(to: '/teacher/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
-      NavItemSpec(to: '/teacher/marks', label: 'Exams & marks', icon: Icons.grading_outlined, module: 'exams'),
-      NavItemSpec(to: '/teacher/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
-      NavItemSpec(to: '/teacher/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
-      NavItemSpec(to: '/teacher/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
-      NavItemSpec(to: '/teacher/messages', label: 'Messages with parents', icon: Icons.forum_outlined, module: 'communication'),
+      NavItemSpec(to: '/faculty', label: 'Today', icon: Icons.today_outlined),
+      NavItemSpec(to: '/faculty/my-attendance', label: 'My attendance', icon: Icons.fingerprint, module: 'attendance'),
+      NavItemSpec(to: '/faculty/classes', label: 'My classes', icon: Icons.class_outlined),
+      NavItemSpec(to: '/faculty/calendar', label: 'Calendar', icon: Icons.event_outlined),
+      NavItemSpec(to: '/faculty/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
+      NavItemSpec(to: '/faculty/marks', label: 'Exams & marks', icon: Icons.grading_outlined, module: 'exams'),
+      NavItemSpec(to: '/faculty/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
+      NavItemSpec(to: '/faculty/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
+      NavItemSpec(to: '/faculty/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
+      NavItemSpec(to: '/faculty/messages', label: 'Messages with parents', icon: Icons.forum_outlined, module: 'communication'),
     ]),
   ],
   'family': [
     NavGroupSpec(items: [
-      NavItemSpec(to: '/family', label: 'Overview', icon: Icons.home_outlined),
-      NavItemSpec(to: '/family/calendar', label: 'Calendar', icon: Icons.event_outlined),
-      NavItemSpec(to: '/family/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
-      NavItemSpec(to: '/family/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
-      NavItemSpec(to: '/family/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
-      NavItemSpec(to: '/family/results', label: 'Exams & results', icon: Icons.grading_outlined, module: 'exams'),
-      NavItemSpec(to: '/family/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees', feesRule: true),
-      NavItemSpec(to: '/family/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
-      NavItemSpec(to: '/family/requests', label: 'Requests to school', icon: Icons.forum_outlined, module: 'communication'),
+      NavItemSpec(to: '/student', label: 'Overview', icon: Icons.home_outlined),
+      NavItemSpec(to: '/student/calendar', label: 'Calendar', icon: Icons.event_outlined),
+      NavItemSpec(to: '/student/timetable', label: 'Timetable', icon: Icons.calendar_view_week_outlined, module: 'timetable'),
+      NavItemSpec(to: '/student/attendance', label: 'Attendance', icon: Icons.fact_check_outlined, module: 'attendance'),
+      NavItemSpec(to: '/student/homework', label: 'Homework', icon: Icons.menu_book_outlined, module: 'homework'),
+      NavItemSpec(to: '/student/results', label: 'Exams & results', icon: Icons.grading_outlined, module: 'exams'),
+      NavItemSpec(to: '/student/fees', label: 'Fees', icon: Icons.payments_outlined, module: 'fees', feesRule: true),
+      NavItemSpec(to: '/student/notices', label: 'Notices', icon: Icons.campaign_outlined, module: 'communication'),
+      NavItemSpec(to: '/student/requests', label: 'Requests to school', icon: Icons.forum_outlined, module: 'communication'),
     ]),
   ],
 };
@@ -222,14 +222,10 @@ class _AppShellState extends State<AppShell> {
                 ),
                 child: Row(
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        gradient: KakshaColors.accentGradient,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.school_rounded, color: Colors.white, size: 20),
+                    PortalAppIcon(
+                      flavor: PortalFlavor.forBackendPortal(widget.portal),
+                      size: 38,
+                      radius: 10,
                     ),
                     const SizedBox(width: 11),
                     Expanded(
@@ -508,7 +504,7 @@ class ModuleGate extends StatelessWidget {
           ? '${me.school?.name ?? 'Your school'} does not have this module switched on. Contact the platform owner: ${me.support.email}, ${me.support.phone} (${me.support.hours}).'
           : 'Your school does not use this feature here. Please ask the school office if you need this information.',
       child: isAdmin
-          ? OutlinedButton(onPressed: () => context.go('/admin/plan'), child: const Text('See your modules and plan'))
+          ? OutlinedButton(onPressed: () => context.go('/school-admin/plan'), child: const Text('See your modules and plan'))
           : null,
     );
   }

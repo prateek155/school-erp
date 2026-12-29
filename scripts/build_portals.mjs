@@ -1,10 +1,10 @@
 /**
  * Builds the 4 separate Flutter Web bundles (one per hosted portal URL) from the single
- * shared Dart codebase:
- *   - build/web_platform  (Super Admin / Platform Owner)
- *   - build/web_admin     (School Admin)
- *   - build/web_faculty   (Faculty / Teacher)
- *   - build/web_family    (Student & Parent)
+ * shared Dart codebase, each with its own portal icon, favicon, title, and PWA manifest:
+ *   - build/web_super-admin   (Super Admin / Platform Owner)
+ *   - build/web_school-admin  (School Admin)
+ *   - build/web_faculty       (Faculty / Teacher)
+ *   - build/web_student       (Student & Parent)
  *
  * Usage:
  *   node scripts/build_portals.mjs [--api=https://api.kaksha.app]
@@ -12,15 +12,16 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { configurePortalWeb } from './configure_portal_web.mjs';
 
 const args = process.argv.slice(2);
 const apiArg = args.find((a) => a.startsWith('--api='))?.slice(6) ?? process.env.KAKSHA_API_URL ?? '';
 
 const PORTALS = [
-  { name: 'platform', target: 'lib/main_platform.dart', out: 'build/web_platform' },
-  { name: 'admin', target: 'lib/main_admin.dart', out: 'build/web_admin' },
+  { name: 'super-admin', target: 'lib/main_platform.dart', out: 'build/web_super-admin' },
+  { name: 'school-admin', target: 'lib/main_admin.dart', out: 'build/web_school-admin' },
   { name: 'faculty', target: 'lib/main_faculty.dart', out: 'build/web_faculty' },
-  { name: 'family', target: 'lib/main_family.dart', out: 'build/web_family' },
+  { name: 'student', target: 'lib/main_family.dart', out: 'build/web_student' },
 ];
 
 for (const p of PORTALS) {
@@ -37,5 +38,6 @@ for (const p of PORTALS) {
   const dest = path.resolve(p.out);
   if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
   cpSync(path.resolve('build/web'), dest, { recursive: true });
-  console.log(`Output ready: ${p.out}`);
+  configurePortalWeb(p.name, dest);
+  console.log(`Output ready with ${p.name} icon & manifest: ${p.out}`);
 }

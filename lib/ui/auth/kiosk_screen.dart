@@ -60,7 +60,7 @@ class _KioskScreenState extends State<KioskScreen> {
                       runSpacing: 8,
                       children: [
                         FilledButton(
-                          onPressed: () => context.go(teacherSignedIn ? '/teacher/my-attendance' : '/login'),
+                          onPressed: () => context.go(teacherSignedIn ? '/faculty/my-attendance' : '/login'),
                           child: Text(teacherSignedIn ? 'Open my attendance' : 'Open teacher sign-in'),
                         ),
                         OutlinedButton(

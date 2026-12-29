@@ -803,7 +803,7 @@ class _AdminExamsScreenState extends State<AdminExamsScreen> {
           ),
           PanelCard(
             flush: true,
-            child: ExamTableWidget(rows: _exams, basePath: '/admin/exams'),
+            child: ExamTableWidget(rows: _exams, basePath: '/school-admin/exams'),
           ),
         ],
       ),
@@ -829,7 +829,7 @@ class _AdminExamDetailScreenState extends State<AdminExamDetailScreen> {
       key: _key,
       session: widget.session,
       examId: widget.examId,
-      basePath: '/admin/exams',
+      basePath: '/school-admin/exams',
       backLabel: 'Exams',
       actionsBuilder: (exam, reload) {
         final st = exam['status'] as String? ?? 'scheduled';
@@ -899,7 +899,7 @@ class _AdminExamDetailScreenState extends State<AdminExamDetailScreen> {
                 onConfirm: () async {
                   await widget.session.call('deleteExam', [exam['id']]);
                   appToast.success('Exam deleted');
-                  if (context.mounted) context.go('/admin/exams');
+                  if (context.mounted) context.go('/school-admin/exams');
                 },
               ),
               child: const Text('Delete', style: TextStyle(color: KakshaColors.bad)),

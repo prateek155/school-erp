@@ -403,7 +403,7 @@ async function main() {
       service: 'kaksha-erp-api',
       database: 'postgresql',
       firebase: isFirebaseReady(),
-      portals: ['platform', 'admin', 'faculty', 'family'],
+      portals: ['super-admin', 'school-admin', 'faculty', 'student'],
     });
   });
 

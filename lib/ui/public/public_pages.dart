@@ -5,6 +5,7 @@ import '../../core/config.dart';
 import '../../core/portal_flavor.dart';
 import '../../core/theme.dart';
 import '../../data/repositories/session_controller.dart';
+import '../core/widgets.dart';
 
 class FamilyHomeScreen extends StatelessWidget {
   const FamilyHomeScreen({super.key, required this.session});
@@ -14,6 +15,7 @@ class FamilyHomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return _PortalHomeTemplate(
       session: session,
+      flavor: PortalFlavor.family,
       portalSubtitle: 'Student & Parent Portal',
       brandIcon: Icons.school_rounded,
       brandGradient: const LinearGradient(
@@ -148,6 +150,7 @@ class FacultyHomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return _PortalHomeTemplate(
       session: session,
+      flavor: PortalFlavor.faculty,
       portalSubtitle: 'Faculty & Staff Portal',
       brandIcon: Icons.cast_for_education_rounded,
       brandGradient: const LinearGradient(
@@ -277,6 +280,7 @@ class FacultyHomeScreen extends StatelessWidget {
 class _PortalHomeTemplate extends StatelessWidget {
   const _PortalHomeTemplate({
     required this.session,
+    required this.flavor,
     required this.portalSubtitle,
     required this.brandIcon,
     required this.brandGradient,
@@ -303,6 +307,7 @@ class _PortalHomeTemplate extends StatelessWidget {
   });
 
   final SessionController session;
+  final PortalFlavor flavor;
   final String portalSubtitle;
   final IconData brandIcon;
   final Gradient brandGradient;
@@ -351,14 +356,12 @@ class _PortalHomeTemplate extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 1180),
                   child: Row(
                     children: [
-                      Container(
-                        width: compact ? 34 : 38,
-                        height: compact ? 34 : 38,
-                        decoration: BoxDecoration(
-                          gradient: brandGradient,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(brandIcon, color: Colors.white, size: compact ? 19 : 22),
+                      PortalAppIcon(
+                        flavor: flavor,
+                        size: compact ? 36 : 40,
+                        radius: 10,
+                        fallbackIcon: brandIcon,
+                        fallbackGradient: brandGradient,
                       ),
                       const SizedBox(width: 10),
                       Expanded(

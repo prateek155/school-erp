@@ -23,9 +23,9 @@ services:
         value: "1"
 
   - type: web
-    name: kaksha-platform
+    name: super-admin
     runtime: static
-    buildCommand: flutter build web --release -t lib/main_platform.dart --dart-define-from-file=dart_defines.local.json
+    buildCommand: flutter build web --release -t lib/main_platform.dart --dart-define-from-file=dart_defines.local.json && node scripts/configure_portal_web.mjs super-admin
     staticPublishPath: build/web
     headers: &frontend_headers
       - path: /*
@@ -49,9 +49,9 @@ services:
         destination: /index.html
 
   - type: web
-    name: kaksha-admin
+    name: school-admin
     runtime: static
-    buildCommand: flutter build web --release -t lib/main_admin.dart --dart-define-from-file=dart_defines.local.json
+    buildCommand: flutter build web --release -t lib/main_admin.dart --dart-define-from-file=dart_defines.local.json && node scripts/configure_portal_web.mjs school-admin
     staticPublishPath: build/web
     headers: *frontend_headers
     routes:
@@ -60,9 +60,9 @@ services:
         destination: /index.html
 
   - type: web
-    name: kaksha-faculty
+    name: faculty
     runtime: static
-    buildCommand: flutter build web --release -t lib/main_faculty.dart --dart-define-from-file=dart_defines.local.json
+    buildCommand: flutter build web --release -t lib/main_faculty.dart --dart-define-from-file=dart_defines.local.json && node scripts/configure_portal_web.mjs faculty
     staticPublishPath: build/web
     headers: *frontend_headers
     routes:
@@ -71,9 +71,9 @@ services:
         destination: /index.html
 
   - type: web
-    name: kaksha-family
+    name: student
     runtime: static
-    buildCommand: flutter build web --release -t lib/main_family.dart --dart-define-from-file=dart_defines.local.json
+    buildCommand: flutter build web --release -t lib/main_family.dart --dart-define-from-file=dart_defines.local.json && node scripts/configure_portal_web.mjs student
     staticPublishPath: build/web
     headers: *frontend_headers
     routes:

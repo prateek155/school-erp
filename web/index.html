@@ -15,11 +15,39 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Kaksha ERP">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link id="kaksha-touch-icon" rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link id="kaksha-favicon" rel="icon" type="image/png" href="favicon.png"/>
 
   <title>Kaksha ERP</title>
   <link rel="manifest" href="manifest.json">
+  <script>
+    (function () {
+      var h = (window.location.hostname || '').toLowerCase();
+      var slug = null;
+      var label = 'Kaksha ERP';
+      if (h.indexOf('super-admin') !== -1 || h.indexOf('platform.') === 0 || h.indexOf('kaksha-platform') !== -1) {
+        slug = 'super-admin';
+        label = 'Kaksha ERP · Super Admin';
+      } else if (h.indexOf('school-admin') !== -1 || h.indexOf('admin.') === 0 || h.indexOf('kaksha-admin') !== -1) {
+        slug = 'school-admin';
+        label = 'Kaksha ERP · School Admin';
+      } else if (h.indexOf('faculty') !== -1 || h.indexOf('teacher.') === 0) {
+        slug = 'faculty';
+        label = 'Kaksha ERP · Faculty';
+      } else if (h.indexOf('student') !== -1 || h.indexOf('family.') === 0 || h.indexOf('kaksha-family') !== -1) {
+        slug = 'student';
+        label = 'Kaksha ERP · Student & Parent';
+      }
+      window.__KAKSHA_PORTAL_SLUG__ = slug;
+      if (slug) {
+        document.title = label;
+        var fav = document.getElementById('kaksha-favicon');
+        var touch = document.getElementById('kaksha-touch-icon');
+        if (fav) fav.href = 'portal-icons/' + slug + '/favicon.png';
+        if (touch) touch.href = 'portal-icons/' + slug + '/Icon-192.png';
+      }
+    })();
+  </script>
   <style>
     html, body { margin: 0; padding: 0; height: 100%; background: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     #kaksha-boot-loader {
@@ -42,13 +70,21 @@
 </head>
 <body>
   <div id="kaksha-boot-loader" role="status" aria-live="polite">
-    <div class="k-badge">K</div>
-    <div class="k-title">Kaksha ERP</div>
+    <div class="k-badge" style="background:none;box-shadow:none;padding:0;overflow:hidden;">
+      <img id="kaksha-boot-img" src="icons/Icon-192.png" alt="Kaksha" width="56" height="56" style="border-radius:14px;display:block;" onerror="this.style.display='none';this.parentNode.textContent='K';" />
+    </div>
+    <div class="k-title" id="kaksha-boot-title">Kaksha ERP</div>
     <div class="k-sub">Preparing your school workspace…</div>
     <div class="k-bar"><div></div></div>
   </div>
   <script>
     (function () {
+      if (window.__KAKSHA_PORTAL_SLUG__) {
+        var img = document.getElementById('kaksha-boot-img');
+        var t = document.getElementById('kaksha-boot-title');
+        if (img) img.src = 'portal-icons/' + window.__KAKSHA_PORTAL_SLUG__ + '/Icon-192.png';
+        if (t) t.textContent = document.title;
+      }
       function hideLoader() {
         var el = document.getElementById('kaksha-boot-loader');
         if (!el) return;

@@ -45,27 +45,48 @@ enum PortalFlavor {
         PortalFlavor.unified => 'One platform for many schools. Sign in to your assigned portal.',
       };
 
+  String get urlSlug => switch (this) {
+        PortalFlavor.platform => 'super-admin',
+        PortalFlavor.admin => 'school-admin',
+        PortalFlavor.faculty => 'faculty',
+        PortalFlavor.family => 'student',
+        PortalFlavor.unified => 'kaksha',
+      };
+
+  String get iconAssetPath => switch (this) {
+        PortalFlavor.platform => 'assets/icons/super-admin.png',
+        PortalFlavor.admin => 'assets/icons/school-admin.png',
+        PortalFlavor.faculty => 'assets/icons/faculty.png',
+        PortalFlavor.family => 'assets/icons/student.png',
+        PortalFlavor.unified => 'assets/icons/school-admin.png',
+      };
+
   String get homeRoute => switch (this) {
-        PortalFlavor.platform => '/platform',
-        PortalFlavor.admin => '/admin',
-        PortalFlavor.faculty => '/teacher',
-        PortalFlavor.family => '/family',
+        PortalFlavor.platform => '/super-admin',
+        PortalFlavor.admin => '/school-admin',
+        PortalFlavor.faculty => '/faculty',
+        PortalFlavor.family => '/student',
         PortalFlavor.unified => '/login',
       };
 
   static PortalFlavor fromString(String value) {
     switch (value.trim().toLowerCase()) {
-      case 'platform':
+      case 'super-admin':
+      case 'super_admin':
       case 'superadmin':
+      case 'platform':
       case 'owner':
         return PortalFlavor.platform;
+      case 'school-admin':
+      case 'school_admin':
+      case 'schooladmin':
       case 'admin':
         return PortalFlavor.admin;
       case 'faculty':
       case 'teacher':
         return PortalFlavor.faculty;
-      case 'family':
       case 'student':
+      case 'family':
       case 'parent':
         return PortalFlavor.family;
       default:
@@ -73,15 +94,34 @@ enum PortalFlavor {
     }
   }
 
-  /// Auto-detects flavor from `--dart-define=PORTAL_FLAVOR` or Web subdomain (`platform.*`, `admin.*`, `faculty.*`, `family.*`).
+  /// Auto-detects flavor from `--dart-define=PORTAL_FLAVOR` or Web URL host (`super-admin`, `school-admin`, `faculty`, `student`).
   static PortalFlavor detect(String dartDefine) {
     if (dartDefine.isNotEmpty) return fromString(dartDefine);
     if (kIsWeb) {
       final host = Uri.base.host.toLowerCase();
-      if (host.startsWith('platform.') || host.contains('kaksha-platform')) return PortalFlavor.platform;
-      if (host.startsWith('admin.') || host.contains('kaksha-admin')) return PortalFlavor.admin;
-      if (host.startsWith('faculty.') || host.startsWith('teacher.') || host.contains('kaksha-faculty')) return PortalFlavor.faculty;
-      if (host.startsWith('family.') || host.startsWith('student.') || host.contains('kaksha-family')) return PortalFlavor.family;
+      if (host.startsWith('super-admin.') ||
+          host.contains('super-admin') ||
+          host.startsWith('platform.') ||
+          host.contains('kaksha-platform')) {
+        return PortalFlavor.platform;
+      }
+      if (host.startsWith('school-admin.') ||
+          host.contains('school-admin') ||
+          host.startsWith('admin.') ||
+          host.contains('kaksha-admin')) {
+        return PortalFlavor.admin;
+      }
+      if (host.startsWith('faculty.') ||
+          host.contains('faculty') ||
+          host.startsWith('teacher.')) {
+        return PortalFlavor.faculty;
+      }
+      if (host.startsWith('student.') ||
+          host.contains('student') ||
+          host.startsWith('family.') ||
+          host.contains('kaksha-family')) {
+        return PortalFlavor.family;
+      }
     }
     return PortalFlavor.unified;
   }

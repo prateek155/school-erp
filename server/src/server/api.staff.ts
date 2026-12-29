@@ -444,7 +444,7 @@ export const staff = {
       userIds: adminIds,
       title: `Half-day request: ${teacher.name}`,
       body: `${d.date} (${session}) · ${request.reason.slice(0, 100)}`,
-      data: { type: 'staff_request', route: '/admin/staff-attendance', requestId: request.id },
+      data: { type: 'staff_request', route: '/school-admin/staff-attendance', requestId: request.id },
     });
     return requestView(ctx, request);
   }),
@@ -481,7 +481,7 @@ export const staff = {
       userIds: teacherUsers,
       title: `Half-day request ${decision}`,
       body: `${request.date} (${request.session}) was ${decision} by ${ctx.user.name}.`,
-      data: { type: 'staff_request_decision', route: '/teacher/my-attendance', requestId: request.id },
+      data: { type: 'staff_request_decision', route: '/faculty/my-attendance', requestId: request.id },
     });
     return requestView(ctx, request);
   }),

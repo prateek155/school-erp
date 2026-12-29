@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/csv_download.dart';
 import '../../core/csv_util.dart';
+import '../../core/portal_flavor.dart';
 import '../../core/theme.dart';
 import '../../core/toast.dart';
 import '../../data/services/api_client.dart';
@@ -51,6 +52,46 @@ Uint8List? decodeSchoolLogo(String? value) {
     return bytes;
   } on FormatException {
     return null;
+  }
+}
+
+/// Renders the portal's dedicated app icon asset with a crisp fallback badge.
+class PortalAppIcon extends StatelessWidget {
+  const PortalAppIcon({
+    super.key,
+    required this.flavor,
+    this.size = 38,
+    this.radius = 10,
+    this.fallbackIcon = Icons.school_rounded,
+    this.fallbackGradient = KakshaColors.accentGradient,
+  });
+
+  final PortalFlavor flavor;
+  final double size;
+  final double radius;
+  final IconData fallbackIcon;
+  final Gradient fallbackGradient;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: Image.asset(
+        flavor.iconAssetPath,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: fallbackGradient,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+          child: Icon(fallbackIcon, color: Colors.white, size: size * 0.54),
+        ),
+      ),
+    );
   }
 }
 

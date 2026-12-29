@@ -233,20 +233,20 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
 
     final quickSections = [
       if (widget.session.hasModule('homework'))
-        (icon: Icons.menu_book_outlined, label: 'Homework', route: '/family/homework', tone: const Color(0xFF1D4ED8)),
+        (icon: Icons.menu_book_outlined, label: 'Homework', route: '/student/homework', tone: const Color(0xFF1D4ED8)),
       if (canSeeFees)
-        (icon: Icons.payments_outlined, label: 'Fees & Slips', route: '/family/fees', tone: const Color(0xFFB45309)),
+        (icon: Icons.payments_outlined, label: 'Fees & Slips', route: '/student/fees', tone: const Color(0xFFB45309)),
       if (widget.session.hasModule('communication'))
-        (icon: Icons.forum_outlined, label: 'Requests to school', route: '/family/requests', tone: const Color(0xFF0F766E)),
+        (icon: Icons.forum_outlined, label: 'Requests to school', route: '/student/requests', tone: const Color(0xFF0F766E)),
       if (widget.session.hasModule('attendance'))
-        (icon: Icons.fact_check_outlined, label: 'Attendance', route: '/family/attendance', tone: const Color(0xFF047857)),
+        (icon: Icons.fact_check_outlined, label: 'Attendance', route: '/student/attendance', tone: const Color(0xFF047857)),
       if (widget.session.hasModule('timetable'))
-        (icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/family/timetable', tone: const Color(0xFF6D28D9)),
+        (icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/student/timetable', tone: const Color(0xFF6D28D9)),
       if (widget.session.hasModule('communication'))
-        (icon: Icons.campaign_outlined, label: 'Notices', route: '/family/notices', tone: const Color(0xFFBE185D)),
+        (icon: Icons.campaign_outlined, label: 'Notices', route: '/student/notices', tone: const Color(0xFFBE185D)),
       if (widget.session.hasModule('exams'))
-        (icon: Icons.grading_outlined, label: 'Exams & results', route: '/family/results', tone: const Color(0xFF4338CA)),
-      (icon: Icons.event_outlined, label: 'Calendar', route: '/family/calendar', tone: const Color(0xFF0369A1)),
+        (icon: Icons.grading_outlined, label: 'Exams & results', route: '/student/results', tone: const Color(0xFF4338CA)),
+      (icon: Icons.event_outlined, label: 'Calendar', route: '/student/calendar', tone: const Color(0xFF0369A1)),
     ];
 
     return AsyncPanel<Map<String, dynamic>>(
@@ -299,21 +299,21 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
                   label: 'Attendance',
                   value: att['percent'] != null ? '${att['percent']}%' : '—',
                   note: att['today'] != null ? 'Today: ${att['today']}' : 'Today not marked yet',
-                  onTap: () => context.go('/family/attendance'),
+                  onTap: () => context.go('/student/attendance'),
                 ),
               if (fees != null)
                 FactItem(
                   label: 'Fee balance',
                   value: Formatting.fmtMoney((fees['balance'] as num?) ?? 0),
                   note: (fees['overdue'] ?? 0) > 0 ? '${fees['overdue']} overdue' : (fees['nextDue'] != null ? 'Due ${Formatting.fmtDate(fees['nextDue'] as String?)}' : 'All clear'),
-                  onTap: () => context.go('/family/fees'),
+                  onTap: () => context.go('/student/fees'),
                 ),
               if (result != null)
                 FactItem(
                   label: 'Latest result',
                   value: result['percent'] != null ? '${result['percent']}% (${result['grade']})' : '—',
                   note: ((result['exam'] as Map<String, dynamic>?)?['name'] as String?) ?? '',
-                  onTap: () => context.go('/family/results'),
+                  onTap: () => context.go('/student/results'),
                 ),
               FactItem(
                 label: 'Admission No',
@@ -382,7 +382,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Today’s periods',
-              actions: [OutlinedButton(onPressed: () => context.go('/family/timetable'), child: const Text('Full timetable'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/student/timetable'), child: const Text('Full timetable'))],
               flush: true,
               child: ResponsiveTable<Map<String, dynamic>>(
                 rows: todaySlots,
@@ -410,7 +410,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
                   ? null
                   : PanelCard(
                       title: 'Upcoming homework',
-                      actions: [OutlinedButton(onPressed: () => context.go('/family/homework'), child: const Text('All homework'))],
+                      actions: [OutlinedButton(onPressed: () => context.go('/student/homework'), child: const Text('All homework'))],
                       child: homework.isEmpty
                           ? const EmptyState(title: 'No pending homework')
                           : Column(
@@ -427,7 +427,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
                     );
               final evCard = PanelCard(
                 title: 'Upcoming events',
-                actions: [OutlinedButton(onPressed: () => context.go('/family/calendar'), child: const Text('Calendar'))],
+                actions: [OutlinedButton(onPressed: () => context.go('/student/calendar'), child: const Text('Calendar'))],
                 child: events.isEmpty
                     ? const EmptyState(title: 'No upcoming events')
                     : Column(
@@ -466,7 +466,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Platform announcements (${platformNotices.length})',
-              actions: [OutlinedButton(onPressed: () => context.go('/family/notices'), child: const Text('All notices'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/student/notices'), child: const Text('All notices'))],
               child: Column(
                 children: [
                   for (final b in platformNotices)
@@ -486,7 +486,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Recent school notices',
-              actions: [OutlinedButton(onPressed: () => context.go('/family/notices'), child: const Text('All notices'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/student/notices'), child: const Text('All notices'))],
               child: Column(
                 children: [
                   for (final n in notices)

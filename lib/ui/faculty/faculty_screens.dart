@@ -114,7 +114,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
               if (widget.session.hasModule('attendance'))
                 FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: KakshaColors.ink),
-                  onPressed: () => context.go('/teacher/attendance'),
+                  onPressed: () => context.go('/faculty/attendance'),
                   icon: const Icon(Icons.fact_check_outlined, size: 16),
                   label: const Text('Take attendance'),
                 ),
@@ -133,7 +133,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                 children: [
                   for (final item in attTodo)
                     FilledButton.tonalIcon(
-                      onPressed: () => context.go('/teacher/attendance?classId=${item['classId']}'),
+                      onPressed: () => context.go('/faculty/attendance?classId=${item['classId']}'),
                       icon: const Icon(Icons.checklist_rtl, size: 16),
                       label: Text('${item['classLabel']}'),
                     ),
@@ -157,7 +157,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                   TableCol(
                     head: '',
                     cell: (m) => FilledButton(
-                      onPressed: () => context.go('/teacher/marks/${m['examId']}/class/${m['classId']}/subject/${m['subjectId']}'),
+                      onPressed: () => context.go('/faculty/marks/${m['examId']}/class/${m['classId']}/subject/${m['subjectId']}'),
                       child: const Text('Enter marks'),
                     ),
                   ),
@@ -169,7 +169,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
           if (data['today'] != null) ...[
             PanelCard(
               title: 'My periods today',
-              actions: [OutlinedButton(onPressed: () => context.go('/teacher/timetable'), child: const Text('Full timetable'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/faculty/timetable'), child: const Text('Full timetable'))],
               flush: true,
               child: ResponsiveTable<Map<String, dynamic>>(
                 rows: todaySlots,
@@ -197,7 +197,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                   ? null
                   : PanelCard(
                       title: 'Active homework',
-                      actions: [OutlinedButton(onPressed: () => context.go('/teacher/homework'), child: const Text('All homework'))],
+                      actions: [OutlinedButton(onPressed: () => context.go('/faculty/homework'), child: const Text('All homework'))],
                       child: homework.isEmpty
                           ? const EmptyState(title: 'No upcoming homework due')
                           : Column(
@@ -214,7 +214,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
                     );
               final evCard = PanelCard(
                 title: 'Teacher calendar ahead',
-                actions: [OutlinedButton(onPressed: () => context.go('/teacher/calendar'), child: const Text('Calendar'))],
+                actions: [OutlinedButton(onPressed: () => context.go('/faculty/calendar'), child: const Text('Calendar'))],
                 child: events.isEmpty
                     ? const EmptyState(title: 'Nothing upcoming')
                     : Column(
@@ -254,7 +254,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Platform announcements (${platformNotices.length})',
-              actions: [OutlinedButton(onPressed: () => context.go('/teacher/notices'), child: const Text('All notices'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/faculty/notices'), child: const Text('All notices'))],
               child: Column(
                 children: [
                   for (final b in platformNotices)
@@ -274,7 +274,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
             const SizedBox(height: 16),
             PanelCard(
               title: 'Recent school notices',
-              actions: [OutlinedButton(onPressed: () => context.go('/teacher/notices'), child: const Text('All notices'))],
+              actions: [OutlinedButton(onPressed: () => context.go('/faculty/notices'), child: const Text('All notices'))],
               child: Column(
                 children: [
                   for (final n in notices)
@@ -376,7 +376,7 @@ class _FacultyClassesScreenState extends State<FacultyClassesScreen> {
                   head: 'Class',
                   lead: true,
                   cell: (c) => InkWell(
-                    onTap: () => context.go('/teacher/classes/${c['id']}'),
+                    onTap: () => context.go('/faculty/classes/${c['id']}'),
                     child: Text(c['label'] as String? ?? '', style: const TextStyle(color: KakshaColors.blue, fontWeight: FontWeight.w600)),
                   ),
                 ),
@@ -390,7 +390,7 @@ class _FacultyClassesScreenState extends State<FacultyClassesScreen> {
                 TableCol(head: 'Students', numeric: true, cell: (c) => Text('${c['students'] ?? 0}')),
                 TableCol(
                   head: '',
-                  cell: (c) => TextButton(onPressed: () => context.go('/teacher/classes/${c['id']}'), child: const Text('Open roster')),
+                  cell: (c) => TextButton(onPressed: () => context.go('/faculty/classes/${c['id']}'), child: const Text('Open roster')),
                 ),
               ],
             ),
@@ -462,11 +462,11 @@ class _FacultyClassDetailScreenState extends State<FacultyClassDetailScreen> {
             title: data['label'] as String? ?? 'Class',
             subtitle: 'Room ${(data['room'] as String?)?.isNotEmpty == true ? data['room'] : '—'} · Class teacher: ${data['classTeacher'] ?? '—'}',
             backLabel: 'Classes',
-            onBack: () => context.go('/teacher/classes'),
+            onBack: () => context.go('/faculty/classes'),
             actions: [
               if (widget.session.hasModule('attendance') && data['isClassTeacher'] == true)
                 FilledButton(
-                  onPressed: () => context.go('/teacher/attendance?classId=${widget.classId}'),
+                  onPressed: () => context.go('/faculty/attendance?classId=${widget.classId}'),
                   child: const Text('Take attendance'),
                 ),
             ],
@@ -685,7 +685,7 @@ class _FacultyMarksScreenState extends State<FacultyMarksScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageHeader(title: 'Exams & marks', subtitle: '${rows.length} exams for your classes'),
-          PanelCard(flush: true, child: ExamTableWidget(rows: rows, basePath: '/teacher/marks')),
+          PanelCard(flush: true, child: ExamTableWidget(rows: rows, basePath: '/faculty/marks')),
         ],
       ),
     );

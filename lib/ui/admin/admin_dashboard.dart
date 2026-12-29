@@ -84,19 +84,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       skeleton: const DashboardSkeleton(),
       builder: (data) {
         final shortcuts = <_OfficeShortcut>[
-          const _OfficeShortcut(icon: Icons.school_outlined, label: 'Students', route: '/admin/students', tone: Color(0xFF0F766E)),
-          const _OfficeShortcut(icon: Icons.family_restroom_outlined, label: 'Pair Parents', route: '/admin/guardians', tone: Color(0xFF0369A1)),
-          const _OfficeShortcut(icon: Icons.person_outline, label: 'Faculty', route: '/admin/teachers', tone: Color(0xFF6D28D9)),
+          const _OfficeShortcut(icon: Icons.school_outlined, label: 'Students', route: '/school-admin/students', tone: Color(0xFF0F766E)),
+          const _OfficeShortcut(icon: Icons.family_restroom_outlined, label: 'Pair Parents', route: '/school-admin/guardians', tone: Color(0xFF0369A1)),
+          const _OfficeShortcut(icon: Icons.person_outline, label: 'Faculty', route: '/school-admin/teachers', tone: Color(0xFF6D28D9)),
           if (widget.session.hasModule('attendance'))
-            const _OfficeShortcut(icon: Icons.fact_check_outlined, label: 'Attendance', route: '/admin/attendance', tone: Color(0xFF047857)),
+            const _OfficeShortcut(icon: Icons.fact_check_outlined, label: 'Attendance', route: '/school-admin/attendance', tone: Color(0xFF047857)),
           if (widget.session.hasModule('fees'))
-            const _OfficeShortcut(icon: Icons.payments_outlined, label: 'Student Fees', route: '/admin/fees', tone: Color(0xFFB45309)),
+            const _OfficeShortcut(icon: Icons.payments_outlined, label: 'Student Fees', route: '/school-admin/fees', tone: Color(0xFFB45309)),
           if (widget.session.hasModule('timetable'))
-            const _OfficeShortcut(icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/admin/timetable', tone: Color(0xFF4338CA)),
+            const _OfficeShortcut(icon: Icons.calendar_view_week_outlined, label: 'Timetable', route: '/school-admin/timetable', tone: Color(0xFF4338CA)),
           if (widget.session.hasModule('attendance'))
-            const _OfficeShortcut(icon: Icons.badge_outlined, label: 'Staff Att.', route: '/admin/staff-attendance', tone: Color(0xFF0F766E)),
+            const _OfficeShortcut(icon: Icons.badge_outlined, label: 'Staff Att.', route: '/school-admin/staff-attendance', tone: Color(0xFF0F766E)),
           if (widget.session.hasModule('communication'))
-            const _OfficeShortcut(icon: Icons.campaign_outlined, label: 'Post Notice', route: '/admin/notices', tone: Color(0xFFBE185D)),
+            const _OfficeShortcut(icon: Icons.campaign_outlined, label: 'Post Notice', route: '/school-admin/notices', tone: Color(0xFFBE185D)),
         ];
 
         return Column(
@@ -178,14 +178,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF064E3B)),
-                        onPressed: () => context.go('/admin/students'),
+                        onPressed: () => context.go('/school-admin/students'),
                         icon: const Icon(Icons.person_add_outlined, size: 16),
                         label: const Text('Students'),
                       ),
                       if (widget.session.hasModule('fees'))
                         FilledButton.icon(
                           style: FilledButton.styleFrom(backgroundColor: const Color(0xFFECFDF5), foregroundColor: const Color(0xFF065F46)),
-                          onPressed: () => context.go('/admin/fees'),
+                          onPressed: () => context.go('/school-admin/fees'),
                           icon: const Icon(Icons.payments_outlined, size: 16),
                           label: const Text('Fee ledger'),
                         ),
@@ -282,25 +282,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   label: 'Enrolled students',
                   value: '${data['students'] ?? 0}',
                   note: 'View student directory',
-                  onTap: () => context.go('/admin/students'),
+                  onTap: () => context.go('/school-admin/students'),
                 ),
                 FactItem(
                   label: 'Active faculty',
                   value: '${data['teachers'] ?? 0}',
                   note: 'Teaching & class staff',
-                  onTap: () => context.go('/admin/teachers'),
+                  onTap: () => context.go('/school-admin/teachers'),
                 ),
                 FactItem(
                   label: 'Classes running',
                   value: '${data['classes'] ?? 0}',
                   note: 'Subjects & assignments',
-                  onTap: () => context.go('/admin/classes'),
+                  onTap: () => context.go('/school-admin/classes'),
                 ),
                 FactItem(
                   label: 'Admissions waiting',
                   value: '${data['admissionsWaiting'] ?? 0}',
                   note: 'Review applicants',
-                  onTap: () => context.go('/admin/admissions'),
+                  onTap: () => context.go('/school-admin/admissions'),
                 ),
               ],
             ),
@@ -320,7 +320,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     title: 'Today’s class attendance',
                     actions: [
                       OutlinedButton(
-                        onPressed: () => context.go('/admin/attendance'),
+                        onPressed: () => context.go('/school-admin/attendance'),
                         child: const Text('Open registers'),
                       ),
                     ],
@@ -370,7 +370,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                 for (final c in attWaiting)
                                   ActionChip(
                                     label: Text('${c['label']} · ${c['classTeacher'] ?? 'Unassigned'}'),
-                                    onPressed: () => context.go('/admin/attendance'),
+                                    onPressed: () => context.go('/school-admin/attendance'),
                                   ),
                               ],
                             ),
@@ -392,7 +392,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     title: 'School fee collection',
                     actions: [
                       OutlinedButton(
-                        onPressed: () => context.go('/admin/fees'),
+                        onPressed: () => context.go('/school-admin/fees'),
                         child: const Text('Student fee ledger'),
                       ),
                     ],
@@ -464,7 +464,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   title: 'Upcoming school calendar',
                   actions: [
                     OutlinedButton(
-                      onPressed: () => context.go('/admin/calendar'),
+                      onPressed: () => context.go('/school-admin/calendar'),
                       child: const Text('Calendars'),
                     ),
                   ],
@@ -489,7 +489,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         title: 'Recent school notices',
                         actions: [
                           OutlinedButton(
-                            onPressed: () => context.go('/admin/notices'),
+                            onPressed: () => context.go('/school-admin/notices'),
                             child: const Text('All notices'),
                           ),
                         ],
@@ -535,7 +535,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               title: 'Recent campus changes',
               actions: [
                 OutlinedButton(
-                  onPressed: () => context.go('/admin/audit'),
+                  onPressed: () => context.go('/school-admin/audit'),
                   child: const Text('Full audit log'),
                 ),
               ],

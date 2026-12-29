@@ -340,3 +340,17 @@ describe('verified face model downloads (M6)', () => {
     expect(source).not.toContain('urlretrieve');
   });
 });
+
+describe('portal URL names and per-portal web icons', () => {
+  it('configures dedicated Render service names and icon assets for student, faculty, school-admin, and super-admin', () => {
+    const renderYaml = readFileSync(path.resolve('render.yaml'), 'utf8');
+    for (const slug of ['super-admin', 'school-admin', 'faculty', 'student']) {
+      expect(renderYaml).toContain(`name: ${slug}`);
+      expect(renderYaml).toContain(`configure_portal_web.mjs ${slug}`);
+      expect(readFileSync(path.resolve('web', 'portal-icons', slug, 'favicon.png')).length).toBeGreaterThan(100);
+      expect(readFileSync(path.resolve('web', 'portal-icons', slug, 'Icon-192.png')).length).toBeGreaterThan(500);
+      expect(readFileSync(path.resolve('web', 'portal-icons', slug, 'Icon-512.png')).length).toBeGreaterThan(1000);
+      expect(readFileSync(path.resolve('assets', 'icons', `${slug}.png`)).length).toBeGreaterThan(1000);
+    }
+  });
+});
