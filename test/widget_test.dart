@@ -243,4 +243,55 @@ void main() {
     expect(find.text('End date cannot be before start date.'), findsOneWidget);
     expect(submitted, isFalse);
   });
+
+  testWidgets('AsyncPanel renders shimmer skeleton during initial load on both desktop and mobile', (WidgetTester tester) async {
+    for (final size in [const Size(1280, 900), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: AsyncPanel<Map<String, dynamic>>(
+                loading: true,
+                error: null,
+                data: null,
+                onRetry: () {},
+                skeleton: const DashboardSkeleton(),
+                builder: (_) => const Text('Loaded'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(DashboardSkeleton), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+
+    // Default skeleton when no custom skeleton is supplied.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AsyncPanel<List<String>>(
+              loading: true,
+              error: null,
+              data: null,
+              onRetry: () {},
+              builder: (_) => const Text('Rows'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(PageContentSkeleton), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

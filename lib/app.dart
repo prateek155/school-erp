@@ -59,6 +59,8 @@ Future<void> bootKakshaApp({PortalFlavor? forcedFlavor}) async {
   final flavor = forcedFlavor ?? PortalFlavor.detect(AppConfig.portalFlavorArg);
   final storage = StorageService();
   final api = ApiClient();
+  // Wake the API immediately in parallel while storage/Firebase restore initializes.
+  unawaited(api.warmUp());
   final auth = AuthService(api: api);
   final fcm = FcmService(api: api, storage: storage);
   final session = SessionController(
@@ -112,7 +114,9 @@ class _KakshaAppState extends State<KakshaApp> {
 
 GoRouter _buildRouter(SessionController session) {
   Widget portalShell(String portal, GoRouterState state, Widget child) {
+    final uid = session.me?.user.id ?? 'anon';
     return AppShell(
+      key: ValueKey('shell:$portal:$uid'),
       session: session,
       portal: portal,
       currentPath: state.matchedLocation,
@@ -131,7 +135,9 @@ GoRouter _buildRouter(SessionController session) {
   }
 
   Widget familyPage(GoRouterState s, Widget Function(FamilyChildState cs) body, {String? module}) {
+    final uid = session.me?.user.id ?? 'anon';
     return FamilyShell(
+      key: ValueKey('family:$uid'),
       session: session,
       currentPath: s.matchedLocation,
       builder: (context, cs) {

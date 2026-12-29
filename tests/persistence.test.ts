@@ -11,9 +11,9 @@ import type { Pool } from 'pg';
 import { portalOfRole } from '../server/src/domain/accounts';
 import type { Database, Invoice, User } from '../server/src/domain/types';
 import { todayISO } from '../server/src/lib/dates';
-import { applyChanges, backupBeforeMigration, restoreDatabaseBackup, saveDatabase } from '../server/database';
+import { applyChanges, backupBeforeMigration, loadDatabase, restoreDatabaseBackup, saveDatabase } from '../server/database';
 import { cloneValue, COLLECTION_KEYS, type DatabaseChanges } from '../server/src/server/changeTracker';
-import { getDb, getRawDb, resetDb, save, setPersistence } from '../server/src/server/db';
+import { flushPersistence, getDb, getRawDb, resetDb, save, setPersistence } from '../server/src/server/db';
 import { sessionKey } from '../server/src/server/sessions';
 import { AsyncRWLock, PersistenceQueue, mergeDatabaseChanges } from '../server/src/server/locks';
 import { createEmptyDatabase } from '../server/src/server/seed';
@@ -783,5 +783,59 @@ describe('role/portal smoke coverage for persistence paths', () => {
     expect((await api.platformDashboard(ownerToken))).toBeTruthy();
     // The test fixture never touches disk; verify the suite has no unintended fixture import issues.
     expect(readFileSync('tests/fixtures.ts', 'utf8')).toContain('createTestDb');
+  });
+
+  it('PersistenceQueue.flush and flushPersistence wait for in-flight writes to complete', async () => {
+    resetDb(createEmptyDatabase());
+    let releasePersist!: () => void;
+    let persisted = 0;
+    setPersistence(
+      () => new Promise<void>((resolve) => {
+        releasePersist = () => {
+          persisted += 1;
+          resolve();
+        };
+      }),
+    );
+    const db = getDb();
+    db.seq += 1;
+    const writePromise = save();
+    let flushed = false;
+    const flushPromise = flushPersistence().then(() => { flushed = true; });
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    releasePersist();
+    await Promise.all([writePromise, flushPromise]);
+    expect(persisted).toBe(1);
+    expect(flushed).toBe(true);
+    setPersistence(null);
+  });
+
+  it('parallel loadDatabase hydrates meta, all collections, and sessions accurately', async () => {
+    const now = new Date('2026-12-21T06:00:00.000Z');
+    const mockPool = {
+      query: async (sql: string) => {
+        if (sql.includes('FROM app_meta')) {
+          return {
+            rowCount: 1,
+            rows: [{ version: 12, seq: 999, support: { email: 's@kaksha.test', phone: '+91 123', hours: '9-5', helpNote: 'Ok' } }],
+          };
+        }
+        if (sql.includes('FROM sessions')) {
+          return { rowCount: 1, rows: [{ token: 'hash_1', user_id: 'usr_1', created_at: now, last_seen_at: now }] };
+        }
+        if (sql.includes('FROM schools')) {
+          return { rowCount: 1, rows: [{ data: { id: 'sch_1', name: 'Test School', code: 'TST' } }] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+    } as unknown as Pool;
+    const loaded = await loadDatabase(mockPool);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.version).toBe(12);
+    expect(loaded!.seq).toBe(999);
+    expect(loaded!.schools).toHaveLength(1);
+    expect(loaded!.schools[0].name).toBe('Test School');
+    expect(loaded!.sessions.hash_1.userId).toBe('usr_1');
   });
 });

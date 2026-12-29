@@ -3,9 +3,6 @@
  */
 export const PRODUCT_NAME = 'Kaksha ERP';
 
-/** Simulated latency is disabled on the Node API server and in tests. */
-export const DEMO_LATENCY_MS = 0;
-
 export const DEFAULT_LOCALE = 'en-IN';
 export const DEFAULT_CURRENCY = 'INR';
 

@@ -65,6 +65,7 @@ class _PlatformDashboardScreenState extends State<PlatformDashboardScreen> {
       error: _error,
       data: d,
       onRetry: _load,
+      skeleton: const DashboardSkeleton(),
       builder: (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

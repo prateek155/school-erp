@@ -337,13 +337,20 @@ export async function loadDatabase(pool: Pool): Promise<Database | null> {
   if (!meta.rowCount) return null;
   const row = meta.rows[0];
   const db = { version: row.version, seq: row.seq, support: row.support, sessions: {} } as Database;
-  for (const { table, key } of COLLECTIONS) {
-    const result = await pool.query<{ data: unknown }>(`SELECT data FROM ${table} ORDER BY position`);
-    (db as unknown as Record<string, unknown>)[key] = result.rows.map((r) => r.data);
+  const [collectionResults, sessions] = await Promise.all([
+    Promise.all(
+      COLLECTIONS.map(async ({ table, key }) => {
+        const result = await pool.query<{ data: unknown }>(`SELECT data FROM ${table} ORDER BY position`);
+        return [key, result.rows.map((r) => r.data)] as const;
+      }),
+    ),
+    pool.query<{ token: string; user_id: string; created_at: Date; last_seen_at: Date }>(
+      'SELECT token, user_id, created_at, last_seen_at FROM sessions ORDER BY token',
+    ),
+  ]);
+  for (const [key, rows] of collectionResults) {
+    (db as unknown as Record<string, unknown>)[key] = rows;
   }
-  const sessions = await pool.query<{ token: string; user_id: string; created_at: Date; last_seen_at: Date }>(
-    'SELECT token, user_id, created_at, last_seen_at FROM sessions ORDER BY token',
-  );
   db.sessions = Object.fromEntries(sessions.rows.map((s) => [s.token, {
     userId: s.user_id,
     createdAt: new Date(s.created_at).toISOString(),

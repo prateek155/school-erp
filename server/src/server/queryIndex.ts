@@ -310,17 +310,6 @@ export class QueryIndex {
     if (!dayRecords.length) return undefined;
     return dayRecords.find((r) => !r.subjectId) ?? dayRecords[dayRecords.length - 1];
   }
-  attendanceForClassSubjectDate(classId: ID, subjectId: ID, date: string): AttendanceRecord | undefined {
-    return this.get('attendanceByClassSubjectDate', () => {
-      const map = new Map<string, AttendanceRecord>();
-      for (const record of this.attendance) {
-        if (!record.subjectId) continue;
-        const key = `${record.classId}|${record.subjectId}|${record.date}`;
-        if (!map.has(key)) map.set(key, record);
-      }
-      return map;
-    }).get(`${classId}|${subjectId}|${date}`);
-  }
   attendanceSubjectIdsForClass(classId: ID): Set<ID> {
     return this.get(`attendanceSubjectsForClass:${classId}`, () => {
       const ids = new Set<ID>();

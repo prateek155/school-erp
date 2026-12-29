@@ -145,6 +145,7 @@ export class PersistenceQueue {
   private globalActive = false;
   private failed = new Map<string, DatabaseChanges>();
   private generation = 0;
+  private idleWaiters: Array<() => void> = [];
 
   constructor(private readonly persist: (changes: DatabaseChanges) => Promise<void>) {}
 
@@ -155,6 +156,20 @@ export class PersistenceQueue {
     });
   }
 
+  /** Resolves once all currently queued and in-flight persistence jobs have settled. */
+  flush(): Promise<void> {
+    if (this.active === 0 && this.pending.length === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.idleWaiters.push(resolve);
+    });
+  }
+
+  private notifyIdle(): void {
+    if (this.active !== 0 || this.pending.length !== 0) return;
+    const waiters = this.idleWaiters.splice(0, this.idleWaiters.length);
+    for (const resolve of waiters) resolve();
+  }
+
   /** Clears queued work (used by tests/hydration). In-flight work finishes but its
    * failure is not retained across the reset. */
   reset(): void {
@@ -163,6 +178,7 @@ export class PersistenceQueue {
     this.pending = [];
     this.failed.clear();
     for (const job of queued) job.reject(new Error('Persistence queue was reset before the save completed.'));
+    this.notifyIdle();
   }
 
   /**
@@ -201,6 +217,7 @@ export class PersistenceQueue {
         if (global) this.globalActive = false;
         else this.activeScopes.delete(scope);
         this.pump();
+        this.notifyIdle();
       });
   }
 

@@ -132,6 +132,7 @@ class _PlatformSchoolsScreenState extends State<PlatformSchoolsScreen> {
             error: _error,
             data: _schools,
             onRetry: _load,
+            skeleton: const TableSkeleton(),
             builder: (rows) {
               final filtered = rows.where((r) => '${r['name']} ${r['code']} ${r['city']}'.toLowerCase().contains(_find.toLowerCase())).toList();
               return ResponsiveTable<Map<String, dynamic>>(

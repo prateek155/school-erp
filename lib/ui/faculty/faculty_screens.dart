@@ -92,6 +92,7 @@ class _FacultyTodayScreenState extends State<FacultyTodayScreen> {
       error: _error,
       data: d,
       onRetry: _load,
+      skeleton: const DashboardSkeleton(),
       builder: (data) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -14,12 +14,10 @@ Future<void> kakshaFcmBackgroundHandler(RemoteMessage message) async {
 }
 
 class FcmService {
-  FcmService({required ApiClient api, required StorageService storage})
-      : _api = api,
-        _storage = storage;
+  FcmService({required this.api, required this.storage});
 
-  final ApiClient _api;
-  final StorageService _storage;
+  final ApiClient api;
+  final StorageService storage;
   StreamSubscription<RemoteMessage>? _foregroundSub;
   StreamSubscription<String>? _refreshSub;
   String? _activeToken;
@@ -69,14 +67,18 @@ class FcmService {
         FirebaseMessaging.onBackgroundMessage(kakshaFcmBackgroundHandler);
       }
 
+      // Keep getToken/onTokenRefresh until register()/onRegistered migration is validated on live FCM devices.
+      // ignore: deprecated_member_use
       final fcmToken = kIsWeb && AppConfig.fcmVapidKey.isNotEmpty
+          // ignore: deprecated_member_use
           ? await messaging.getToken(vapidKey: AppConfig.fcmVapidKey)
+          // ignore: deprecated_member_use
           : await messaging.getToken();
 
       if (fcmToken != null && fcmToken.isNotEmpty) {
         _activeToken = fcmToken;
-        await _storage.saveFcmToken(fcmToken);
-        await _api.rpc('registerFcmToken', [authToken, fcmToken, _platformName]);
+        await storage.saveFcmToken(fcmToken);
+        await api.rpc('registerFcmToken', [authToken, fcmToken, _platformName]);
         _statusNote = 'Push active ($_platformName)';
       } else {
         _statusNote = kIsWeb && AppConfig.fcmVapidKey.isEmpty
@@ -85,11 +87,12 @@ class FcmService {
       }
 
       await _refreshSub?.cancel();
+      // ignore: deprecated_member_use
       _refreshSub = messaging.onTokenRefresh.listen((nextToken) async {
         _activeToken = nextToken;
-        await _storage.saveFcmToken(nextToken);
+        await storage.saveFcmToken(nextToken);
         try {
-          await _api.rpc('registerFcmToken', [authToken, nextToken, _platformName]);
+          await api.rpc('registerFcmToken', [authToken, nextToken, _platformName]);
         } catch (_) {}
       });
 
@@ -110,13 +113,13 @@ class FcmService {
     await _refreshSub?.cancel();
     _foregroundSub = null;
     _refreshSub = null;
-    final tok = _activeToken ?? await _storage.readFcmToken();
+    final tok = _activeToken ?? await storage.readFcmToken();
     if (tok != null && tok.isNotEmpty && authToken != null && authToken.isNotEmpty) {
       try {
-        await _api.rpc('unregisterFcmToken', [authToken, tok]);
+        await api.rpc('unregisterFcmToken', [authToken, tok]);
       } catch (_) {}
     }
     _activeToken = null;
-    await _storage.saveFcmToken(null);
+    await storage.saveFcmToken(null);
   }
 }

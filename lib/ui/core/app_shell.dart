@@ -173,7 +173,7 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final me = widget.session.me;
-    if (me == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (me == null) return const AppShellSkeleton();
     final user = me.user;
     final school = me.school;
     if (school?.status == 'suspended') {
@@ -855,7 +855,10 @@ class _NotificationsInboxDialogState extends State<_NotificationsInboxDialog> {
               ),
               const SizedBox(height: 12),
               if (_loading)
-                const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: ListSkeleton(rows: 3),
+                )
               else if (_error != null)
                 CalloutBanner(tone: BadgeTone.bad, message: _error!)
               else ...[

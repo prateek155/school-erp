@@ -28,6 +28,15 @@ class ApiClient {
     if (clean.isNotEmpty) _base = clean;
   }
 
+  /// Sends a lightweight unauthenticated health probe to wake up sleeping cloud API instances early.
+  Future<void> warmUp() async {
+    try {
+      await _client.get(Uri.parse('$_base/api/health')).timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Best-effort warmup only; normal RPC calls handle retries if still booting.
+    }
+  }
+
   static bool _isReadMethod(String method) {
     if (method == 'me' ||
         method == 'resolveSignInEmail' ||

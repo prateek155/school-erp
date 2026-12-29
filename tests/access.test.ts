@@ -339,23 +339,8 @@ describe('sign-in and password recovery', () => {
     expect((await api.me(signed.token)).user.schoolId).toBe(S.id);
   });
 
-  it('points a forgotten password at the calendar and timetable faculty, and never resets it', async () => {
-    const S = school('GPS');
-    const student = userOf('GPS', 'student');
-    const help = await api.passwordHelp(student.loginId);
-    expect(help).toMatchObject({ loginId: student.loginId, name: student.name, portal: 'family', where: S.name });
-    const editor = db().teachers.find((t) => t.id === S.calendarEditors.teacher)!;
-    expect(help.contactName).toBe(editor.name);
-    expect(help.contactRole).toContain('calendar and timetable');
-    // Administrators are pointed at the platform owner; parents at the school office.
-    const adminHelp = await api.passwordHelp(userOf('GPS', 'admin').loginId);
-    expect(adminHelp.contactName).toBe('the platform owner team');
-    const parentHelp = await api.passwordHelp(userOf('GPS', 'parent').loginId);
-    expect(parentHelp.contactName).toBe('the school office');
-    // The lookup only ever echoes the ID the caller already typed.
-    expect(await code(api.passwordHelp('STU-9999'))).toBe('not_found');
-    const unknown = await api.passwordHelp('STU-9999').catch((e) => e);
-    expect(unknown.message).toContain('ask your school office');
+  it('does not expose unauthenticated user PII through a password-help oracle', () => {
+    expect('passwordHelp' in api).toBe(false);
   });
 
   it('lets the calendar and timetable faculty reset any teacher or student, but nobody else', async () => {
@@ -484,7 +469,6 @@ describe('sign-in and password recovery', () => {
       employeeNo: teacher.employeeNo, joinedOn: teacher.joinedOn, status: 'left',
     }, teacher.id);
     expect(await code(api.signIn(teacherUser.loginId, testPasswordFor('teacher'), 'teacher'))).toBe('unauthenticated');
-    expect(await code(api.passwordHelp(teacherUser.loginId))).toBe('invalid');
     expect(await code(api.resetUserPassword(admin, teacherUser.id))).toBe('invalid');
   });
 });

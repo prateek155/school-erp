@@ -613,6 +613,353 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+class SkeletonShimmer extends StatefulWidget {
+  const SkeletonShimmer({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<SkeletonShimmer> createState() => _SkeletonShimmerState();
+}
+
+class _SkeletonShimmerState extends State<SkeletonShimmer> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1150),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disableAnimations) {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, child) {
+          final t = _ctrl.value;
+          final alpha = 0.52 + 0.48 * (1 - ((t - 0.5).abs() * 2));
+          return Opacity(opacity: alpha.clamp(0.45, 1.0), child: child);
+        },
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class SkeletonBox extends StatelessWidget {
+  const SkeletonBox({
+    super.key,
+    this.width,
+    required this.height,
+    this.radius = 8,
+    this.color = const Color(0xFFE2E8F0),
+  });
+
+  final double? width;
+  final double height;
+  final double radius;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+    );
+  }
+}
+
+class SkeletonLine extends StatelessWidget {
+  const SkeletonLine({
+    super.key,
+    this.widthFactor = 1,
+    this.height = 12,
+    this.color = const Color(0xFFE2E8F0),
+  });
+
+  final double widthFactor;
+  final double height;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: widthFactor.clamp(0.1, 1.0),
+        child: SkeletonBox(height: height, radius: 6, color: color),
+      ),
+    );
+  }
+}
+
+class ListSkeleton extends StatelessWidget {
+  const ListSkeleton({super.key, this.rows = 4});
+  final int rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < rows; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(
+              children: [
+                const SkeletonBox(width: 34, height: 34, radius: 9),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonLine(widthFactor: i.isEven ? 0.62 : 0.48, height: 12),
+                      const SizedBox(height: 7),
+                      SkeletonLine(widthFactor: i.isEven ? 0.85 : 0.72, height: 10, color: const Color(0xFFF1F5F9)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class TableSkeleton extends StatelessWidget {
+  const TableSkeleton({super.key, this.rows = 5});
+  final int rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: const [
+                Expanded(flex: 3, child: SkeletonLine(widthFactor: 0.7, height: 11, color: Color(0xFFCBD5E1))),
+                SizedBox(width: 16),
+                Expanded(flex: 2, child: SkeletonLine(widthFactor: 0.65, height: 11, color: Color(0xFFCBD5E1))),
+                SizedBox(width: 16),
+                Expanded(flex: 2, child: SkeletonLine(widthFactor: 0.55, height: 11, color: Color(0xFFCBD5E1))),
+                SizedBox(width: 16),
+                Expanded(flex: 1, child: SkeletonLine(widthFactor: 0.8, height: 11, color: Color(0xFFCBD5E1))),
+              ],
+            ),
+            const Divider(height: 22),
+            for (var i = 0; i < rows; i++) ...[
+              if (i > 0) const Divider(height: 20, color: KakshaColors.ruleSoft),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SkeletonLine(widthFactor: i.isEven ? 0.75 : 0.58, height: 13),
+                        const SizedBox(height: 6),
+                        const SkeletonLine(widthFactor: 0.45, height: 10, color: Color(0xFFF1F5F9)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(flex: 2, child: SkeletonLine(widthFactor: 0.7, height: 12)),
+                  const SizedBox(width: 16),
+                  Expanded(flex: 2, child: SkeletonBox(width: 74, height: 22, radius: 99, color: const Color(0xFFF1F5F9))),
+                  const SizedBox(width: 16),
+                  Expanded(flex: 1, child: SkeletonLine(widthFactor: 0.6, height: 12)),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class DashboardSkeleton extends StatelessWidget {
+  const DashboardSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 700;
+    return SkeletonShimmer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(24),
+            margin: const EdgeInsets.only(bottom: 18),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE2E8F0),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonLine(widthFactor: 0.28, height: 11, color: Color(0xFFCBD5E1)),
+                SizedBox(height: 12),
+                SkeletonLine(widthFactor: 0.55, height: 22, color: Color(0xFFCBD5E1)),
+                SizedBox(height: 10),
+                SkeletonLine(widthFactor: 0.42, height: 12, color: Color(0xFFF1F5F9)),
+              ],
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 900 ? 4 : (constraints.maxWidth >= 520 ? 2 : 1);
+              final cardWidth = (constraints.maxWidth - (cols - 1) * 12) / cols;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: List.generate(
+                  4,
+                  (_) => SizedBox(
+                    width: cardWidth,
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: KakshaColors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: KakshaColors.rule),
+                      ),
+                      child: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SkeletonLine(widthFactor: 0.45, height: 10),
+                          SizedBox(height: 10),
+                          SkeletonLine(widthFactor: 0.35, height: 22, color: Color(0xFFCBD5E1)),
+                          SizedBox(height: 8),
+                          SkeletonLine(widthFactor: 0.65, height: 10, color: Color(0xFFF1F5F9)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          if (compact) ...[
+            const PanelCard(child: ListSkeleton(rows: 3)),
+            const SizedBox(height: 14),
+            const PanelCard(child: ListSkeleton(rows: 3)),
+          ] else
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: PanelCard(child: ListSkeleton(rows: 4))),
+                SizedBox(width: 16),
+                Expanded(child: PanelCard(child: ListSkeleton(rows: 4))),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class PageContentSkeleton extends StatelessWidget {
+  const PageContentSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: const [
+          Padding(
+            padding: EdgeInsets.only(bottom: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonLine(widthFactor: 0.32, height: 20, color: Color(0xFFCBD5E1)),
+                SizedBox(height: 8),
+                SkeletonLine(widthFactor: 0.56, height: 12),
+              ],
+            ),
+          ),
+          PanelCard(child: ListSkeleton(rows: 4)),
+          SizedBox(height: 14),
+          PanelCard(flush: true, child: TableSkeleton(rows: 3)),
+        ],
+      ),
+    );
+  }
+}
+
+class AppShellSkeleton extends StatelessWidget {
+  const AppShellSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    return Scaffold(
+      backgroundColor: KakshaColors.page,
+      body: Row(
+        children: [
+          if (wide)
+            Container(
+              width: 264,
+              color: const Color(0xFF0F172A),
+              padding: const EdgeInsets.all(20),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SkeletonBox(width: 170, height: 34, radius: 10, color: Color(0x1FFFFFFF)),
+                  SizedBox(height: 24),
+                  SkeletonBox(width: 190, height: 14, radius: 6, color: Color(0x1AFFFFFF)),
+                  SizedBox(height: 14),
+                  SkeletonBox(width: 165, height: 14, radius: 6, color: Color(0x14FFFFFF)),
+                  SizedBox(height: 14),
+                  SkeletonBox(width: 205, height: 14, radius: 6, color: Color(0x14FFFFFF)),
+                  SizedBox(height: 14),
+                  SkeletonBox(width: 150, height: 14, radius: 6, color: Color(0x14FFFFFF)),
+                ],
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.all(wide ? 28 : 16),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: const DashboardSkeleton(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class AsyncPanel<T> extends StatelessWidget {
   const AsyncPanel({
     super.key,
@@ -621,6 +968,7 @@ class AsyncPanel<T> extends StatelessWidget {
     required this.data,
     required this.onRetry,
     required this.builder,
+    this.skeleton,
   });
 
   final bool loading;
@@ -628,6 +976,7 @@ class AsyncPanel<T> extends StatelessWidget {
   final T? data;
   final VoidCallback onRetry;
   final Widget Function(T data) builder;
+  final Widget? skeleton;
 
   @override
   Widget build(BuildContext context) {
@@ -640,10 +989,7 @@ class AsyncPanel<T> extends StatelessWidget {
       );
     }
     if (data == null && loading) {
-      return const Padding(
-        padding: EdgeInsets.all(28),
-        child: Center(child: CircularProgressIndicator()),
-      );
+      return skeleton ?? const PageContentSkeleton();
     }
     if (data == null) return const SizedBox.shrink();
     return Opacity(opacity: loading ? 0.65 : 1, child: builder(data as T));

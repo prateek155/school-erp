@@ -4,21 +4,24 @@ import '../../core/config.dart';
 import 'api_client.dart';
 
 class AuthService {
-  AuthService({required ApiClient api}) : _api = api;
-  final ApiClient _api;
+  AuthService({required this.api});
+  final ApiClient api;
 
   bool get firebaseEnabled => Firebase.apps.isNotEmpty;
 
   FirebaseAuth? get _auth => firebaseEnabled ? FirebaseAuth.instance : null;
 
-  Future<String?> currentIdToken({bool forceRefresh = false}) async {
+  Future<String?> currentIdToken({
+    bool forceRefresh = false,
+    Duration waitTimeout = const Duration(milliseconds: 900),
+  }) async {
     final auth = _auth;
     if (auth == null) return null;
     var user = auth.currentUser;
     if (user == null) {
       try {
         user = await auth.authStateChanges().first.timeout(
-          const Duration(seconds: 3),
+          waitTimeout,
           onTimeout: () => auth.currentUser,
         );
       } catch (_) {
@@ -43,15 +46,15 @@ class AuthService {
   }) async {
     final trimmed = identifier.trim();
     if (!firebaseEnabled) {
-      final res = await _api.rpc('signIn', [trimmed, password, portal]) as Map<String, dynamic>;
+      final res = await api.rpc('signIn', [trimmed, password, portal]) as Map<String, dynamic>;
       return (token: res['token'] as String, viaFirebase: false);
     }
 
-    final resolved = await _api.rpc('resolveSignInEmail', [trimmed, portal]) as Map<String, dynamic>;
+    final resolved = await api.rpc('resolveSignInEmail', [trimmed, portal]) as Map<String, dynamic>;
     final email = (resolved['email'] as String? ?? '').trim();
     if (email.isEmpty) {
       // Accounts created without an email (e.g. students added with blank email) sign in via User ID + password.
-      final res = await _api.rpc('signIn', [trimmed, password, portal]) as Map<String, dynamic>;
+      final res = await api.rpc('signIn', [trimmed, password, portal]) as Map<String, dynamic>;
       return (token: res['token'] as String, viaFirebase: false);
     }
 
@@ -62,7 +65,7 @@ class AuthService {
         throw ApiException('unauthenticated', 'Could not obtain Firebase sign-in token.');
       }
       // Verify portal lock & suspended status on backend immediately.
-      await _api.rpc('firebaseSignIn', [idToken, portal]);
+      await api.rpc('firebaseSignIn', [idToken, portal]);
       return (token: idToken, viaFirebase: true);
     } on FirebaseAuthException catch (e) {
       throw ApiException('unauthenticated', _friendlyAuthError(e));
@@ -81,7 +84,7 @@ class AuthService {
         'Firebase Auth is not configured in this local build. Pass --dart-define=FIREBASE_API_KEY=... (or run flutterfire configure) to send reset emails.',
       );
     }
-    final resolved = await _api.rpc('resolveSignInEmail', [trimmed, portal]) as Map<String, dynamic>;
+    final resolved = await api.rpc('resolveSignInEmail', [trimmed, portal]) as Map<String, dynamic>;
     final email = (resolved['email'] as String? ?? '').trim();
     if (email.isEmpty) {
       throw ApiException(
@@ -104,7 +107,7 @@ class AuthService {
     required String newPassword,
   }) async {
     if (!firebaseEnabled || _auth?.currentUser == null) {
-      await _api.rpc('changePassword', [token, currentPassword, newPassword]);
+      await api.rpc('changePassword', [token, currentPassword, newPassword]);
       return;
     }
     final user = _auth!.currentUser!;
@@ -122,7 +125,7 @@ class AuthService {
       await user.reauthenticateWithCredential(cred);
       await user.updatePassword(newPassword);
       final freshToken = await user.getIdToken(true);
-      await _api.rpc('markPasswordChanged', [freshToken]);
+      await api.rpc('markPasswordChanged', [freshToken]);
     } on FirebaseAuthException catch (e) {
       if (e.code == 'wrong-password' || e.code == 'invalid-credential') {
         throw ApiException('invalid', 'That is not your current password.', {'current': 'This is not your current password.'});
@@ -134,7 +137,7 @@ class AuthService {
   Future<void> signOut(String? sessionToken) async {
     try {
       if (sessionToken != null && sessionToken.isNotEmpty) {
-        await _api.rpc('logout', [sessionToken]);
+        await api.rpc('logout', [sessionToken]);
       }
     } catch (_) {}
     if (firebaseEnabled) {

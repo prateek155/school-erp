@@ -71,6 +71,12 @@ export function save(): Promise<void> {
   return ensureQueue().enqueue(changes);
 }
 
+/** Waits for any queued/in-flight database persistence batches to finish before shutdown. */
+export async function flushPersistence(): Promise<void> {
+  await save().catch(() => undefined);
+  await persistenceQueue?.flush();
+}
+
 /** Monotonic in-memory data revision, used to invalidate request-scoped lookups. */
 export function getDbRevision(): number {
   return ensureTracker().revision;

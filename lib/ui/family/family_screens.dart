@@ -120,7 +120,7 @@ class _FamilyShellState extends State<FamilyShell> {
           currentPath: widget.currentPath,
           topBar: topBar,
           child: _childState.loading
-              ? const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()))
+              ? const DashboardSkeleton()
               : _childState.error != null
                   ? CalloutBanner(
                       tone: BadgeTone.bad,
@@ -254,6 +254,7 @@ class _FamilyOverviewScreenState extends State<FamilyOverviewScreen> {
       error: _error,
       data: d,
       onRetry: _load,
+      skeleton: const DashboardSkeleton(),
       builder: (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

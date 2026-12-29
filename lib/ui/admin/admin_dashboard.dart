@@ -81,6 +81,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       error: _error,
       data: d,
       onRetry: _load,
+      skeleton: const DashboardSkeleton(),
       builder: (data) {
         final shortcuts = <_OfficeShortcut>[
           const _OfficeShortcut(icon: Icons.school_outlined, label: 'Students', route: '/admin/students', tone: Color(0xFF0F766E)),

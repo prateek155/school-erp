@@ -13,7 +13,7 @@ import { loginIdFor } from './src/domain/accounts';
 import { agent } from './src/server/api.agent';
 import { api as localApi } from './src/server/api.local';
 import { ApiError } from './src/server/authz';
-import { getDb, hydrateDb, save, setPersistence } from './src/server/db';
+import { flushPersistence, getDb, hydrateDb, save, setPersistence } from './src/server/db';
 import {
   isOriginAllowed, normalizeOrigin, parseAllowedOrigins, requestIdFromHeader, requestOrigin,
 } from './src/server/httpSecurity';
@@ -272,7 +272,7 @@ async function main() {
         return;
       }
     }
-    if ((method === 'passwordHelp' || method === 'resolveSignInEmail') && !withinLimit(`lookup:${ip}`, LOOKUP_PER_MINUTE, 60_000)) {
+    if (method === 'resolveSignInEmail' && !withinLimit(`lookup:${ip}`, LOOKUP_PER_MINUTE, 60_000)) {
       logEvent('warn', 'lookup_rate_limited', { requestId: requestIdOf(req), ip, method });
       rateLimited(res, 'Too many lookup requests. Please wait a minute and try again.');
       return;
@@ -282,14 +282,14 @@ async function main() {
       rateLimited(res, 'Too many sign-in checks for that account. Wait a minute and try again.');
       return;
     }
-    if ((method === 'passwordHelp' || method === 'resolveSignInEmail') && !withinLimit(`help:${ip}`, HELP_PER_MINUTE, 60_000)) {
+    if (method === 'resolveSignInEmail' && !withinLimit(`help:${ip}`, HELP_PER_MINUTE, 60_000)) {
       rateLimited(res, 'Too many lookups. Please wait a minute and try again.');
       return;
     }
 
     // Allow Authorization: Bearer <firebaseIdToken> to populate arg[0] when omitted by clients.
     const headerToken = bearer(req);
-    const publicMethods = new Set(['signIn', 'firebaseSignIn', 'resolveSignInEmail', 'passwordHelp']);
+    const publicMethods = new Set(['signIn', 'firebaseSignIn', 'resolveSignInEmail']);
     if (headerToken && !publicMethods.has(method) && (args.length === 0 || args[0] === null || args[0] === undefined)) {
       if (args.length === 0) args.push(headerToken);
       else args[0] = headerToken;
@@ -431,8 +431,13 @@ async function main() {
   server.requestTimeout = API_REQUEST_TIMEOUT_MS;
   server.headersTimeout = Math.min(15_000, API_REQUEST_TIMEOUT_MS);
 
+  let closing = false;
   const close = async () => {
+    if (closing) return;
+    closing = true;
     clearInterval(sweeper);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await flushPersistence().catch(() => undefined);
     await instanceLock.release().catch(() => undefined);
     await pool.end();
     process.exit(0);

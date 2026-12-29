@@ -1,4 +1,3 @@
-import { DEMO_LATENCY_MS } from '../config';
 import type { AttendanceMark, ClassRoom, Database, ID, Invoice, School, User } from '../domain/types';
 import { nowISO, todayISO } from '../lib/dates';
 import { ApiError } from './authz';
@@ -14,7 +13,6 @@ export const run = async <T>(fn: () => T | Promise<T>): Promise<T> => {
   let cloned: T;
   let pending: Promise<void> = Promise.resolve();
   try {
-    if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
     const out = await fn();
     cloned = (out === undefined ? out : cloneValue(out)) as T;
     pending = save();
@@ -32,7 +30,6 @@ export const read = async <T>(fn: () => T | Promise<T>): Promise<T> => {
   let failed = false;
   let failure: unknown;
   try {
-    if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
     const result = await fn();
     out = (result === undefined ? result : cloneValue(result)) as T;
   } catch (e) {
@@ -66,7 +63,6 @@ export const runChanged = async <T>(fn: () => { value: T; changed: boolean } | P
   let cloned: T;
   let pending: Promise<void> = Promise.resolve();
   try {
-    if (DEMO_LATENCY_MS) await new Promise((r) => setTimeout(r, DEMO_LATENCY_MS));
     const { value, changed } = await fn();
     cloned = (value === undefined ? value : cloneValue(value)) as T;
     if (changed) pending = save();

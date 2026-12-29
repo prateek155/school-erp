@@ -45,8 +45,3 @@ export async function verifyPassword(password: string, stored: string | undefine
     return false;
   }
 }
-
-/** A readable temporary password for a newly created account, e.g. Kaksha-7f3a91. */
-export function temporaryPassword(): string {
-  return `Kaksha-${randomBytes(3).toString('hex')}`;
-}

@@ -82,25 +82,6 @@ function syncLoginId(db: Database, user: User, number: string, school: School) {
   signOutUser(db, user.id);
 }
 
-function passwordContact(db: Database, user: User) {
-  const g = getGlobalIndex(db);
-  const school = g.schoolById(user.schoolId);
-  if (!school) {
-    return { where: 'the platform owner workspace', contactName: 'the platform owner team', contactRole: 'platform support', contactEmail: db.support.email };
-  }
-  if (user.role === 'admin') {
-    return { where: 'the platform owner workspace', contactName: 'the platform owner team', contactRole: 'platform support', contactEmail: db.support.email };
-  }
-  if (user.role === 'teacher' || user.role === 'student') {
-    const editor = g.teacherById(school.calendarEditors?.teacher ?? null);
-    const editorUser = editor ? g.usersForTeacher(editor.id).find((u) => u.active) : undefined;
-    if (editor && editorUser && editorUser.id !== user.id) {
-      return { where: school.name, contactName: editor.name, contactRole: 'calendar and timetable faculty', contactEmail: editorUser.email };
-    }
-  }
-  return { where: school.name, contactName: 'the school office', contactRole: 'school office', contactEmail: school.email };
-}
-
 export interface StudentInput {
   name: string; dob: string; gender: 'F' | 'M' | 'X'; classId: ID; address: string; admissionNo?: string; email?: string;
   guardianName?: string; guardianRelation?: string; guardianPhone?: string; guardianEmail?: string;
@@ -334,19 +315,6 @@ export const core = {
       log(db, user, user.schoolId ? 'school' : 'platform', user.schoolId, 'Signed in', `${user.name} (${user.loginId})`);
     }
     return { token };
-  }),
-
-  passwordHelp: (loginId: string) => read(() => {
-    const db = getDb();
-    const q = str(loginId).trim().toLowerCase();
-    const user = getGlobalIndex(db).userByIdentifier(q);
-    if (!user) throw new ApiError('not_found', 'No account uses that ID. User IDs are not recovered here — ask your school office.');
-    throwIfSuspended(user);
-    if (!user.active) throw new ApiError('invalid', 'This account is deactivated. Contact your school office.');
-    return {
-      loginId: user.loginId, email: user.email, name: user.name, portal: portalOfRole(user.role),
-      ...passwordContact(db, user),
-    };
   }),
 
   /** Lets a student add or update their own recovery/sign-in email from their portal. */

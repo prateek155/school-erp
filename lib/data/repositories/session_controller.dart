@@ -79,7 +79,9 @@ class SessionController extends ChangeNotifier {
       }
       _kioskKey = await storage.readKioskKey();
       if (auth.firebaseEnabled) {
-        final idToken = await auth.currentIdToken();
+        final idToken = await auth.currentIdToken(
+          waitTimeout: const Duration(milliseconds: 700),
+        );
         if (idToken != null) {
           await _loadSession(idToken, viaFirebase: true);
           return;
@@ -163,7 +165,7 @@ class SessionController extends ChangeNotifier {
   Future<dynamic> call(String method, [List<dynamic> args = const []]) async {
     var t = await freshToken();
     try {
-      return await api.rpc(method, [t, ...args], bearerToken: t);
+      return await api.rpc(method, [null, ...args], bearerToken: t);
     } on ApiException catch (e) {
       if (e.code == 'unauthenticated' && auth.firebaseEnabled) {
         final refreshed = await auth.currentIdToken(forceRefresh: true);
@@ -171,7 +173,7 @@ class SessionController extends ChangeNotifier {
           _token = refreshed;
           t = refreshed;
           try {
-            return await api.rpc(method, [t, ...args], bearerToken: t);
+            return await api.rpc(method, [null, ...args], bearerToken: t);
           } on ApiException catch (retryErr) {
             reportError(retryErr);
             rethrow;
